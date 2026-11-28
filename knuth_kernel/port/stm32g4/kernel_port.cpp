@@ -56,28 +56,35 @@ static void arm() noexcept
 {
     constexpr const LevelConfig& config = level_config[level_index(P)];
 
-    // 1. Take the next time
+    /* Take the next time. */
     const auto t = kernel.get_next_time<P>();
 
-    // 2. If the list is empty: return
+    /* If the list is empty: return. */
     if (!t) {
         return;
     }
 
-    // 3. Otherwise write the level's compare register, chosen by its alarm channel,
-    // 4. then clear only its flag with a single write to SR (rc_w0: the 1s change nothing)
+    /* 
+     * Otherwise write the level's Compare/Capture Register 
+     * and 
+     * reset the Status Register.
+     */
+    static_assert(config.channel <= 1, "arm: a level's alarm is TIM2 channel 0 (CCR1) or 1 (CCR2)");
     if constexpr (config.channel == 0)
     {
         TIM2->CCR1 = *t;
         TIM2->SR = ~TIM_SR_CC1IF;
     }
-    else    // channel 1: level_channels_exist() rules out the others
+    else    // channel 1
     {
         TIM2->CCR2 = *t;
         TIM2->SR = ~TIM_SR_CC2IF;
     }
 
-    // 5. The race check: the deadline is already here (now >= t), so ring the level
+    /* 
+     * Check if there is a deadline node.
+     * Without it WaitNode would wait 71.6 minutes for the counter to wrap.
+     */
     if (!WaitList::is_less(now(), *t)) ring_at<P>();
 }
 
@@ -167,11 +174,14 @@ extern "C" void TIM2_IRQHandler(void)
         add_wrap(ms, rem);         // 2. + one wrap, with the carry when rem passes 1000
         base_ms = ms;              // 3. write both back
         base_rem = rem;
-        __set_PRIMASK(primask);    // restore, as tim2_ms() does: no reasoning about entry needed
+        __set_PRIMASK(primask);    // 4, restore
     }
 #endif
 
-    // One check per level, expanded at compile time from level_config
+    /* 
+     * Lambda: One check per level, expanded at compile time from level_config.
+     * level_config.size() = 2 => std::make_index_sequence<2>{} => std::index_sequence<0, 1>
+     */
     [sr]<std::size_t... I>(std::index_sequence<I...>)
     {
         (check_alarm<level_config[I].priority>(sr), ...);

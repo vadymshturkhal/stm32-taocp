@@ -57,7 +57,9 @@ public:
     template <std::uint32_t P>
     bool step(std::uint32_t now) noexcept 
     {
-        /* i is computed at compile time: P = 14 → 0, P = 15 → 1 */
+        /* i is computed at compile time. 
+         * Example for two priorities 14, 15: P = 14 → 0, P = 15 → 1 
+         */
         constexpr std::size_t i = index_of(P);
         static_assert(i < priorities.size(), "step: P isn't a kernel level");
 
@@ -132,6 +134,15 @@ public:
         for (const std::uint32_t n : null_steps_) sum += n;               // steps with no NEXTINST, both levels
         for (const WaitList& list : wait_lists) sum += list.refused();    // each list's refused hold/immed (a node on AVAIL)
         return sum;
+    }
+
+    template <std::uint32_t P>
+    void wake(WaitNode& node) noexcept
+    {
+        constexpr std::size_t i = index_of(P);
+        static_assert(i < priorities.size(), "attach: P isn't a kernel level");
+        assert(!node.is_held() && "wake: the node waits in a list");
+        node.list_ = &wait_lists[i];
     }
 
 private:

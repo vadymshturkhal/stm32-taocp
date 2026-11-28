@@ -16,7 +16,7 @@
 /* 
  * The kernel levels sit below every real interrupt: TIM2 (2, the alarm) 
  * and the ISRs that post events (3) must be able to preempt any step.
-*/
+ */
 inline constexpr std::uint8_t first_kernel_priority = 4;
 
 /* constexpr, fixed part of a level. */
@@ -70,8 +70,8 @@ consteval bool level_nothing_shared()
     }
 
     return true;
-
 }
+
 static_assert(level_priorities_in_range(), "level_config: a kernel level's priority must be 4..15, below the real interrupts");
 static_assert(level_channels_exist(), "level_config: arm() knows channels 0 (CCR1) and 1 (CCR2) only");
 static_assert(level_nothing_shared(), "level_config: two levels share a priority, an IRQ or an alarm channel");
@@ -92,8 +92,11 @@ consteval std::size_t level_index(std::uint8_t priority)
     return 0;
 }
 
-/* The kernel: every level's WAIT list. A node goes to its level's list (kernel.attach<P>);
- * only that level's handler touches the list (rule 1) */
+/* 
+ * The kernel: every level's WAIT list. 
+ * A node goes to its level's list (kernel.attach<P>) and
+ * only respected level's handler can touch its list.
+ */
 constinit inline Kernel kernel;
 
 /* constinit, built at compile time, written at run time. */
@@ -111,8 +114,11 @@ constinit inline std::array<KernelLevel, level_config.size()> levels
     }
 };
 
-/* The names the programs use. Each entry above finds its config by priority,
- * so reordering level_config can't pair a name with another level's stats */
+/* 
+ * The names the programs use. 
+ * Each entry above finds its config by priority,
+ * and reordering level_config can't pair a name with another level's stats 
+ */
 inline constexpr KernelLevel& level_14 = levels[0];  // the elevator
 inline constexpr KernelLevel& level_15 = levels[1];  // the trace drain, tx_watchdog
 
