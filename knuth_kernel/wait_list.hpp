@@ -1,10 +1,11 @@
 #pragma once
+#include <atomic>
 #include <cassert>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <atomic>
+
 
 /*
  * Knuth (§2.2.5): about 10 nodes wait at a time, and SORTIN is the main cost.
@@ -22,9 +23,9 @@ struct WaitListStats
 {
     std::uint32_t sortins = 0;      // insertions by time (hold, holdc)
     std::uint32_t length_max = 0;   // nodes already waiting when one is sorted in
-    std::uint32_t length_sum = 0;   // sortins = the average length
+    std::uint32_t length_sum = 0;   // length_sum / sortins = the average length
     std::uint32_t walk_max = 0;     // nodes one sortin passes on its way from the tail
-    std::uint32_t walk_sum = 0;     // sortins = the average walk
+    std::uint32_t walk_sum = 0;     // walk_sum / sortins = the average walk
 };
 
 // forward declaration
@@ -79,6 +80,13 @@ private:
     std::atomic<WakeNode*> next_woken{nullptr};  // the next node on the level's wake stack
     std::atomic<bool> is_woken{false};           // on the stack, or taken and not yet in the list
 };
+
+/* 
+ * Wake and take_woken need lock-free atomics: LDREX/STREX (Cortex-M3 and up).
+ * On an M0/M0+ the build stops here.
+ */
+static_assert(std::atomic<WakeNode*>::is_always_lock_free && std::atomic<bool>::is_always_lock_free,
+              "wake needs LDREX/STREX");
 
 class WaitList 
 {
@@ -182,16 +190,17 @@ public:
     }
 
     /* 
-     * According to rule 1 every woken node goes first to its respected list.
+     * According to rule 1 every woken node goes first to its respective list.
+     * Adds the whole woken stack to the list.
      */
     void take_woken(std::uint32_t now) noexcept 
     {
-        if (woken_.load(std::memory_order_relaxed) == nullptr) return;   // the hot path: ldr + cbz
+        if (!has_woken()) return;   // the hot path: ldr + cbz
         WakeNode* n = woken_.exchange(nullptr, std::memory_order_acquire);
         while (n) 
         {
-            WakeNode* const next = n->next_woken.load(std::memory_order_relaxed);
-            n->is_woken.store(false, std::memory_order_release);
+            WakeNode* const next = n->next_woken.load(std::memory_order_relaxed);  // before is_woken clears
+            n->is_woken.store(false, std::memory_order_release);  // from here a waker may push n again
             immed(*n, now);
             n = next;
         }
@@ -255,7 +264,7 @@ public:
 
 private:
     WaitNode head;
-    std::atomic<WakeNode*> woken_{nullptr};
+    std::atomic<WakeNode*> woken_{nullptr};  // the wake stack: pushed from any priority, taken by the level
     std::uint32_t refused_ = 0;     // see refused()
     std::uint32_t length_ = 0;      // nodes in the list (counted with KNUTH_KERNEL_STATS)
     WaitListStats stats_{};
