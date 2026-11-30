@@ -7,6 +7,7 @@
 */
 
 #pragma once
+#include <atomic>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -164,3 +165,12 @@ inline void ring_at() noexcept
     }
 }
 
+/* Wakes node on level P from any priority: push, then ring (see WAKE_STACK.md). */
+template <std::uint8_t P>
+inline bool kernel_wake(WakeNode& node) noexcept
+{
+    if (!kernel.wake<P>(node)) return false;               // merged, the winner rings
+    std::atomic_signal_fence(std::memory_order_seq_cst);   // the push before the ring
+    ring_at<P>();
+    return true;
+}
