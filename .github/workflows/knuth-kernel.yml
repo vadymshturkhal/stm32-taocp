@@ -61,10 +61,10 @@ jobs:
             echo "::endgroup::"
           done
 
-      - name: ThreadSanitizer (the tests with two threads)
+      - name: ThreadSanitizer (the tests with threads)
         working-directory: knuth_kernel/tests
         run: |
-          for t in test_circle_of_buffers; do
+          for t in test_circle_of_buffers test_kernel; do
             echo "::group::$t"
             g++-14 $CXXFLAGS -fsanitize=thread $t.cpp -o ${t}_tsan
             TSAN_OPTIONS=halt_on_error=1 timeout 300 ./${t}_tsan
