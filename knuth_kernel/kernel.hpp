@@ -136,13 +136,40 @@ public:
         return sum;
     }
 
+    /*
+     * Wakes node on level P from any priority: pushes it on P's wake stack, and level
+     * P's handler moves it into its list (take_woken). The waker never touches the list.
+     * false: node was woken and not taken yet, and this wake merges with that one.
+     * The port's kernel_wake<P> rings the level after a push.
+     */
     template <std::uint32_t P>
-    void wake(WaitNode& node) noexcept
+    bool wake(WakeNode& node) noexcept
     {
         constexpr std::size_t i = index_of(P);
-        static_assert(i < priorities.size(), "attach: P isn't a kernel level");
-        assert(!node.is_held() && "wake: the node waits in a list");
-        node.list_ = &wait_lists[i];
+        static_assert(i < priorities.size(), "wake: P isn't a kernel level");
+        assert(node.get_list() == &wait_lists[i] && "wake: the node isn't attached to level P");
+        return wait_lists[i].wake(node);
+    }
+
+    /* Level P has woken nodes waiting to be taken: one relaxed load */
+    template <std::uint32_t P>
+    [[nodiscard]] bool has_woken() const noexcept
+    {
+        constexpr std::size_t i = index_of(P);
+        static_assert(i < priorities.size(), "has_woken: P isn't a kernel level");
+        return wait_lists[i].has_woken();
+    }
+
+    /*
+     * Level P's handler only (rule 1): every woken node goes first in P's list, due at
+     * now, in wake order.
+     */
+    template <std::uint32_t P>
+    void take_woken(std::uint32_t now) noexcept
+    {
+        constexpr std::size_t i = index_of(P);
+        static_assert(i < priorities.size(), "take_woken: P isn't a kernel level");
+        wait_lists[i].take_woken(now);
     }
 
 private:
