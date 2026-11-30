@@ -189,7 +189,7 @@ extern "C" void TIM2_IRQHandler(void)
 }
 
 /*
- * One run of a level: every due node and every posted event, then its next alarm.
+ * One run of a level: every due node and the woken nodes first, then its next alarm.
  * Only that level's handler calls it (rule 1). A higher level can preempt it between
  * or inside steps: the levels share nothing but TIM2, whose registers they split.
  * cycles include any higher level that ran inside the step.
@@ -197,6 +197,7 @@ extern "C" void TIM2_IRQHandler(void)
 template <std::uint8_t P>
 static void run_level() noexcept
 {
+    if (kernel.has_woken<P>()) kernel.take_woken<P>(now());
     KernelStats& stats = level_at<P>().stats;
 
     for (;;)
