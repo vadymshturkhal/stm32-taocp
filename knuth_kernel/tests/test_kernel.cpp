@@ -8,16 +8,24 @@
 //   time:        a program running across the 32-bit clock wrap; the same programs
 //                driven by "jump to get_next_time" (event-driven, like the elevator's
 //                CYCLE) give the same log as "every millisecond" (a real clock)
+//   wakes:       nodes on level 15 woken through its wake stack: wakes merge until the
+//                take, run in wake order and ahead of due nodes, a held node runs now,
+//                a wake from the woken step runs it once more, cancel leaves a wake
+//                pending, a step on level 14 wakes a node on 15; threads wake while
+//                the level takes (also built with -fsanitize=thread)
 //
 // A program here writes "time:name what" into a log, so a run is a string.
 //
 // Build (from tests/):  g++-14 -std=c++23 -I.. -O2 -Wall -Wextra -Wshadow -Wconversion -Wsign-conversion
-//             test_kernel.cpp -o test_kernel
+//             -pthread test_kernel.cpp -o test_kernel
 // Exit status: 0 if every check passed.
+#include <atomic>
 #include <cstdint>
 #include <format>
 #include <print>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include "kernel.hpp"
 
@@ -107,6 +115,55 @@ template <class K> concept holdc_d_nullptr = requires(K& k, WaitNode& n) { k.hol
 template <class K> concept holdc_d_step    = requires(K& k, WaitNode& n) { k.holdc(n, 0u, 10u, &some_step); };
 static_assert(!holdc_d_0<Kernel> && !holdc_d_nullptr<Kernel>, "Kernel::holdc(node, now, delay, 0) must not compile");
 static_assert(holdc_d_step<Kernel>, "Kernel::holdc with a real step must compile");
+
+// ---- Wakes: a node on level 15 that other code wakes ----
+
+struct Woken : WakeNode {
+    Woken(Kernel& k, std::string& l, const char* n, NextInst first = &woken_note) noexcept
+        : WakeNode(first, 0), kernel(&k), log(&l), name(n) { k.attach<15>(*this); }
+
+    static void woken_note(WaitNode& n, std::uint32_t now) noexcept;
+
+    Kernel* kernel;
+    std::string* log;
+    const char* name;
+    std::uint32_t runs = 0;
+};
+
+static Woken& woken(WaitNode& n) noexcept { return static_cast<Woken&>(n); }
+
+void Woken::woken_note(WaitNode& n, std::uint32_t now) noexcept {
+    Woken& w = woken(n);
+    ++w.runs;
+    *w.log += std::format("{}:{} woken, ", now, w.name);
+}
+
+// Wakes itself once from its own step, as a trace() call during the drain would
+static void wake_self_once(WaitNode& n, std::uint32_t now) noexcept {
+    Woken::woken_note(n, now);
+    if (woken(n).runs == 1) woken(n).kernel->wake<15>(woken(n));
+}
+
+// Counts only: the thread test's step (no log, the wakers run on other threads)
+static void count_run(WaitNode& n, std::uint32_t) noexcept { ++woken(n).runs; }
+
+// A level-14 program that wakes a node on level 15
+struct Waker : Program {
+    Waker(Kernel& k, std::string& l, const char* n, Woken& t) noexcept
+        : Program(k, l, n, &wake_target), target(&t) {}
+    static void wake_target(WaitNode& n, std::uint32_t now) noexcept {
+        Waker& w = static_cast<Waker&>(n);
+        note(w, now, "wake");
+        w.kernel->wake<15>(*w.target);
+    }
+    Woken* target;
+};
+
+// One run of level 15, as the port's run_level does it: take the woken nodes, then every due step
+static void run_15(Kernel& k, std::uint32_t now) noexcept {
+    if (k.has_woken<15>()) k.take_woken<15>(now);
+    while (k.step<15>(now)) {}
+}
 
 int main() {
     // 1. A new kernel
@@ -261,6 +318,119 @@ int main() {
         const std::string events = run(true);
         check("jump to get_next_time (like CYCLE) = every millisecond (like SysTick)",
               !clock.empty() && clock == events);
+    }
+
+    // 13. Wakes merge until the level takes them
+    {
+        Kernel k; std::string log;
+        Woken a{k, log, "a"};
+        const bool first = k.wake<15>(a);
+        const bool second = k.wake<15>(a);
+        const bool pending = k.has_woken<15>();
+        const bool not_yet = !k.step<15>(10);       // not in the list before the take
+        run_15(k, 10);
+        check("two wakes before the take: the second merges (false), one run",
+              first && !second && pending && not_yet && log == "10:a woken, "
+              && !k.has_woken<15>() && !k.get_next_time<15>());
+    }
+
+    // 14. Woken nodes run in wake order, ahead of a node already due
+    {
+        Kernel k; std::string log;
+        Woken a{k, log, "a"}, b{k, log, "b"}, c{k, log, "c"}, d{k, log, "d"};
+        k.hold(d, 0, 5);                            // due since 5
+        k.wake<15>(a); k.wake<15>(b); k.wake<15>(c);
+        run_15(k, 10);
+        check("wake a, b, c with d due: a b c d",
+              log == "10:a woken, 10:b woken, 10:c woken, 10:d woken, ");
+    }
+
+    // 15. A wake from inside the woken step runs it once more, in the next run
+    {
+        Kernel k; std::string log;
+        Woken a{k, log, "a", &wake_self_once};
+        k.wake<15>(a);
+        run_15(k, 10);
+        const bool rewoken = k.has_woken<15>() && log == "10:a woken, ";
+        run_15(k, 11);
+        check("a wake during the step: the run ends, the next run takes it",
+              rewoken && log == "10:a woken, 11:a woken, " && !k.has_woken<15>());
+    }
+
+    // 16. Waking a held node runs it now, and not again at its old time
+    {
+        Kernel k; std::string log;
+        Woken a{k, log, "a"};
+        k.hold(a, 0, 1000);
+        k.wake<15>(a);
+        for (std::uint32_t t = 10; t <= 2000; ++t) run_15(k, t);
+        check("held for 1000, woken at 10: runs at 10 only", log == "10:a woken, " && !k.get_next_time<15>());
+    }
+
+    // 17. cancel doesn't cancel a pending wake: the take puts the node back
+    {
+        Kernel k; std::string log;
+        Woken a{k, log, "a"};
+        k.hold(a, 0, 1000);
+        k.wake<15>(a);
+        k.cancel(a);
+        const bool empty = !k.get_next_time<15>();
+        run_15(k, 10);
+        check("held, woken, cancelled: the list is empty, and the take still runs it",
+              empty && log == "10:a woken, ");
+    }
+
+    // 18. Two levels: a step on 14 wakes a node on 15
+    {
+        Kernel k; std::string log;
+        Woken t{k, log, "t"};
+        Waker s{k, log, "s", t};
+        k.hold(s, 0, 50);
+        for (std::uint32_t now = 0; now <= 100; ++now) {
+            while (k.step<14>(now)) {}              // level 14 first: it preempts 15
+            run_15(k, now);
+        }
+        check("level 14's step at 50 wakes level 15's node: it runs at 50",
+              log == "50:s wake, 50:t woken, " && !k.get_next_time<14>() && !k.get_next_time<15>());
+    }
+
+    // 19. Threads wake while the level takes: every node runs, nothing is left on the stack
+    {
+        Kernel k; std::string log;
+        constexpr int threads = 4;
+        constexpr int wakes = 100000;
+        Woken own0{k, log, "own0", &count_run}, own1{k, log, "own1", &count_run},
+              own2{k, log, "own2", &count_run}, own3{k, log, "own3", &count_run},
+              shared{k, log, "shared", &count_run};
+        Woken* own[threads] = {&own0, &own1, &own2, &own3};
+        std::atomic<int> done{0};
+        std::uint32_t pushed = 0;                   // successful wakes, summed after the join
+        std::uint32_t pushed_by[threads] = {};
+
+        std::vector<std::thread> wakers;
+        for (int i = 0; i < threads; ++i) {
+            wakers.emplace_back([&, i] {
+                for (int n = 0; n < wakes; ++n) {
+                    if (k.wake<15>(*own[i])) ++pushed_by[i];
+                    if (k.wake<15>(shared)) ++pushed_by[i];
+                }
+                done.fetch_add(1, std::memory_order_release);
+            });
+        }
+        std::uint32_t now = 0;
+        while (done.load(std::memory_order_acquire) < threads) run_15(k, ++now);
+        for (std::thread& w : wakers) w.join();
+        run_15(k, ++now);                           // the wakes after the last take
+
+        std::uint32_t runs = 0;
+        bool each_ran = true;
+        for (Woken* w : {&own0, &own1, &own2, &own3, &shared}) {
+            runs += w->runs;
+            each_ran = each_ran && w->runs >= 1;
+        }
+        for (std::uint32_t p : pushed_by) pushed += p;
+        check("4 threads wake their own node and a shared one: every push runs once, none is left",
+              each_ran && runs == pushed && !k.has_woken<15>() && !k.get_next_time<15>());
     }
 
     std::println("\n{}", failures ? "SOME TESTS FAILED" : "all passed");
