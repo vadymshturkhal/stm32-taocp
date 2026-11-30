@@ -233,11 +233,6 @@ int main(void)
     /* USER CODE BEGIN 3 */
     Link_Poll(HAL_GetTick());
 
-    /* The records level 14's steps wrote since the last pass become lines here, where
-     * the kernel levels can preempt the formatting. If every TX buffer is busy the rest waits: the
-     * TX-complete interrupt wakes main for the next pass. */
-    cpp_elevator_trace_poll();
-
     /* Level 14 runs the elevator; main only ends it. The end is the elevator's own
      * state (users gone, dormant at E1), a flag level 14 sets, read with cpp_elevator_finished(). The run's
      * time stops there; the numbers are collected once the last record is queued. */

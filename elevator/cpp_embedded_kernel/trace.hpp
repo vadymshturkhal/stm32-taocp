@@ -67,6 +67,8 @@ inline CircleOfBuffers<TraceRecord, 16> trace_circle;
 std::size_t format_trace(const TraceRecord& record, char* out, std::size_t size) noexcept;
 inline std::uint32_t trace_dropped = 0;
 
+void trace_wake() noexcept;   // board: wakes the drain on level 15; PC: nothing (main drains)
+
 /* type_identity_t: Args come from the numbers alone;
  * then the literal converts to the TraceFormat of that many "{}",
  * which is where the consteval check runs
@@ -87,6 +89,7 @@ void trace(const ElevatorSimulation& sim, const char* step,
             static_cast<std::uint8_t>(e.D2),
             static_cast<std::uint8_t>(e.D3)};
         trace_circle.release();
+        trace_wake();
     }
     else
     {

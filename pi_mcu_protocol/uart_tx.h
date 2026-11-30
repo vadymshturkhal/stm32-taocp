@@ -11,6 +11,10 @@ extern "C" {
 
 #define UART_TX_LINE_SIZE 300
 
+/* Called from the TX interrupt after a line is freed (complete or error). Weak and
+ * empty in uart_tx.cpp; a producer that stops on a full circle defines it. */
+void UART_TX_OnLineDone(void);
+
 /* Call once after BSP_COM_Init() / MX_USART1_UART_Init(), before the first send.*/
 void UART_TX_Init(void);
 

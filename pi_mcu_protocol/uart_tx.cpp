@@ -20,6 +20,12 @@
 #include "uart_tx.h"
 #include "circle_of_buffers.hpp"
 
+/*
+ * Called from the TX interrupt after a line is freed (complete or error).
+ * Weak and empty here; a producer that stops on a full circle defines it.
+ */
+extern "C" __attribute__((weak)) void UART_TX_OnLineDone(void) {}
+
 // private to the file instead of a static on every line
 namespace {
 struct TxLine
@@ -126,6 +132,7 @@ void UART_TX_OnError(void)
 {
 	tx_circle.operation_is_completed();   // the DMA stopped: the line is lost
     tx_start();
+    UART_TX_OnLineDone();
 }
 
 extern "C" void HAL_UART_TxCpltCallback(UART_HandleTypeDef* huart)
@@ -134,4 +141,5 @@ extern "C" void HAL_UART_TxCpltCallback(UART_HandleTypeDef* huart)
 
     tx_circle.operation_is_completed();
     tx_start();
+    UART_TX_OnLineDone();
 }

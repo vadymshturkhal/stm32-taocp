@@ -27,6 +27,10 @@ static_assert(holdc_step<ElevatorSimulation>, "ElevatorSimulation::holdc with a 
 static Kernel kernel;
 static ElevatorSimulation simulation{kernel};
 
+#ifdef TRACE
+void trace_wake() noexcept {}
+#endif
+
 int main(int argc, char** argv) {
     std::uint32_t users_quantity = 4;
     if (argc > 1) {

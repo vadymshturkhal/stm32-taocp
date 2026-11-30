@@ -28,15 +28,12 @@ void cpp_elevator_stop(void);
 uint32_t cpp_elevator_pool_refused(void);  /* refused pushes of the users' pool: 0 expected. Read before stop */
 
 /* The trace (with TRACE in the C++ symbols; otherwise they do nothing):
- *   cpp_elevator_trace_poll():    format the waiting records and queue the lines;
- *                                 never waits. Call it from main, not from an interrupt
- *   cpp_elevator_trace_pending(): 1 while records wait
+ *   cpp_elevator_trace_pending(): 1 while records wait for the drain
  *   cpp_elevator_trace_dropped(): records lost to a full trace circle: 0 expected */
-void cpp_elevator_trace_poll(void);
 int cpp_elevator_trace_pending(void);
 uint32_t cpp_elevator_trace_dropped(void);
 
-/* format_trace() measured with DWT in cpp_elevator_trace_poll() (0 without TRACE):
+/* format_trace() measured with DWT in the drain on level 15 (0 without TRACE):
  * lines, their cycles (sum / count = the average), the longest; preemption included */
 extern uint32_t format_count;
 extern uint32_t format_cycles_sum;
