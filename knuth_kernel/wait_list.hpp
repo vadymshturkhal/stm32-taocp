@@ -4,29 +4,34 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <atomic>
 
-// Knuth (§2.2.5): about 10 nodes wait at a time, and SORTIN is the main cost.
-// WaitListStats checks both. The counters run only with KNUTH_KERNEL_STATS
-// defined; set it for the whole program (a compiler flag), so every file sees the
-// same WaitList.
+/*
+ * Knuth (§2.2.5): about 10 nodes wait at a time, and SORTIN is the main cost.
+ * WaitListStats checks both. The counters run only with KNUTH_KERNEL_STATS
+ * defined; set it for the whole program (a compiler flag), so every file sees the
+ * same WaitList.
+ */
 #ifdef KNUTH_KERNEL_STATS
 inline constexpr bool WAIT_LIST_STATS = true;
 #else
 inline constexpr bool WAIT_LIST_STATS = false;
 #endif
 
-struct WaitListStats {
+struct WaitListStats 
+{
     std::uint32_t sortins = 0;      // insertions by time (hold, holdc)
     std::uint32_t length_max = 0;   // nodes already waiting when one is sorted in
-    std::uint32_t length_sum = 0;   // / sortins = the average length
+    std::uint32_t length_sum = 0;   // sortins = the average length
     std::uint32_t walk_max = 0;     // nodes one sortin passes on its way from the tail
-    std::uint32_t walk_sum = 0;     // / sortins = the average walk
+    std::uint32_t walk_sum = 0;     // sortins = the average walk
 };
 
 // forward declaration
 class WaitList;
 
-class WaitNode {
+class WaitNode 
+{
 public:
     using NextInst = void (*)(WaitNode&, std::uint32_t now) noexcept;
 
@@ -64,15 +69,29 @@ private:
     WaitList* list_ = nullptr;
 };
 
-class WaitList {
+class WakeNode : public WaitNode
+{
+public:
+    using WaitNode::WaitNode;
+
+private:
+    friend class WaitList;
+    std::atomic<WakeNode*> next_woken{nullptr};  // the next node on the level's wake stack
+    std::atomic<bool> is_woken{false};           // on the stack, or taken and not yet in the list
+};
+
+class WaitList 
+{
 public:
     using NextInst = WaitNode::NextInst;
 
-    static constexpr bool is_less(std::uint32_t a, std::uint32_t b) noexcept {
+    static constexpr bool is_less(std::uint32_t a, std::uint32_t b) noexcept 
+    {
         return static_cast<std::int32_t>(a - b) < 0;
     }
 
-    void hold(WaitNode& node, std::uint32_t now, std::uint32_t delay) noexcept {
+    void hold(WaitNode& node, std::uint32_t now, std::uint32_t delay) noexcept 
+    {
         assert(!node.is_on_avail() && "hold: the node is free (on a pool's AVAIL)");
         assert(node.NEXTINST != nullptr && "hold: a node with no step would never run");
         if (node.is_on_avail()) { ++refused_; return; }   // release builds: refuse, and count it
@@ -84,8 +103,9 @@ public:
         sortin(node);
     }
 
-    // Use node's DELAY
-    void hold(WaitNode& node, std::uint32_t now) noexcept {
+    /* Use node's DELAY.*/
+    void hold(WaitNode& node, std::uint32_t now) noexcept 
+    {
         assert(!node.is_on_avail() && "hold: the node is free (on a pool's AVAIL)");
         assert(node.NEXTINST != nullptr && "hold: a node with no step would never run");
         if (node.is_on_avail()) { ++refused_; return; }   // release builds: refuse, and count it
@@ -97,30 +117,35 @@ public:
         sortin(node);
     }
 
-    void holdc(WaitNode& node, std::uint32_t now, std::uint32_t delay, NextInst next_inst) noexcept {
+    void holdc(WaitNode& node, std::uint32_t now, std::uint32_t delay, NextInst next_inst) noexcept 
+    {
         // Set NEXTINST and then invoke hold
         node.NEXTINST = next_inst;
         hold(node, now, delay);
     }
 
-    // A literal 0 or nullptr as the step converts to a null NextInst: the node would
-    // be held with no step, and the program would stop without a sound (it is also
-    // the easy slip of writing holdc(node, now, 0) for "hold 0 with the same step").
-    // These make both a compile error
+    /*
+     * A literal 0 or nullptr as the step converts to a null NextInst: the node would
+     * be held with no step, and the program would stop without a sound (it is also
+     * the easy slip of writing holdc(node, now, 0) for "hold 0 with the same step").
+     * These make both a compile error.
+     */
     void holdc(WaitNode&, std::uint32_t, int) = delete;
     void holdc(WaitNode&, std::uint32_t, std::nullptr_t) = delete;
     void holdc(WaitNode&, std::uint32_t, std::uint32_t, int) = delete;
     void holdc(WaitNode&, std::uint32_t, std::uint32_t, std::nullptr_t) = delete;
 
-    // Use node's DELAY
-    void holdc(WaitNode& node, std::uint32_t now, NextInst next_inst) noexcept {
+    /* Use node's DELAY.*/
+    void holdc(WaitNode& node, std::uint32_t now, NextInst next_inst) noexcept 
+    {
         // Set NEXTINST and then invoke hold
         node.NEXTINST = next_inst;
         hold(node, now);
     }
 
-    // Insert node first in WAIT list
-    void immed(WaitNode& node, std::uint32_t now) noexcept {
+    /* Insert node first in WAIT list. */
+    void immed(WaitNode& node, std::uint32_t now) noexcept 
+    {
         assert(!node.is_on_avail() && "immed: the node is free (on a pool's AVAIL)");
         assert(node.NEXTINST != nullptr && "immed: a node with no step would never run");
         if (node.is_on_avail()) { ++refused_; return; }   // release builds: refuse, and count it
@@ -140,11 +165,47 @@ public:
         if constexpr (WAIT_LIST_STATS) ++length_;
     }
 
-    [[nodiscard]] bool is_node_ready(std::uint32_t now) const noexcept {
+    /*
+     * Push node on the wake stack from any priority.
+     * If false: node was already woken and not taken.
+     */
+    bool wake(WakeNode& node) noexcept 
+    {
+        if (node.is_woken.exchange(true, std::memory_order_acquire)) return false;
+        WakeNode* top = woken_.load(std::memory_order_relaxed);
+        do 
+        {
+            node.next_woken.store(top, std::memory_order_relaxed);
+        } while (!woken_.compare_exchange_weak(top, &node, std::memory_order_release,
+                                               std::memory_order_relaxed));
+        return true;
+    }
+
+    /* 
+     * According to rule 1 every woken node goes first to its respected list.
+     */
+    void take_woken(std::uint32_t now) noexcept 
+    {
+        if (woken_.load(std::memory_order_relaxed) == nullptr) return;   // the hot path: ldr + cbz
+        WakeNode* n = woken_.exchange(nullptr, std::memory_order_acquire);
+        while (n) 
+        {
+            WakeNode* const next = n->next_woken.load(std::memory_order_relaxed);
+            n->is_woken.store(false, std::memory_order_release);
+            immed(*n, now);
+            n = next;
+        }
+    }
+
+    [[nodiscard]] bool has_woken() const noexcept { return woken_.load(std::memory_order_relaxed) != nullptr; }
+
+    [[nodiscard]] bool is_node_ready(std::uint32_t now) const noexcept 
+    {
         return !is_empty() && !is_less(now, head.right->NEXTTIME);
     }
 
-    [[nodiscard]] WaitNode* delete_first() noexcept {
+    [[nodiscard]] WaitNode* delete_first() noexcept 
+    {
         if (is_empty()) return nullptr;
 
         WaitNode& n = *head.right;
@@ -153,9 +214,12 @@ public:
         return &n;
     }
 
-    // Cancel. A node in no list (never held, already cancelled, or running now)
-    // stays as it is; a free node (on a pool's AVAIL) is refused
-    void delete_node(WaitNode& node) noexcept {
+    /*
+     * A node in no list (never held, already cancelled, or running now) stays as it is. 
+     * A free node (on a pool's AVAIL) is refused.
+     */
+    void delete_node(WaitNode& node) noexcept 
+    {
         assert(!node.is_on_avail() && "cancel: the node is free (on a pool's AVAIL)");
         if (node.is_on_avail()) { ++refused_; return; }   // release builds: refuse, and count it
 
@@ -167,33 +231,40 @@ public:
         node.right = &node;
     }
 
-    [[nodiscard]] bool is_empty() const noexcept {
+    [[nodiscard]] bool is_empty() const noexcept 
+    {
         return head.right == &head;
     }
 
-    [[nodiscard]] std::optional<std::uint32_t> get_next_time() const noexcept {
+    [[nodiscard]] std::optional<std::uint32_t> get_next_time() const noexcept 
+    {
         if(is_empty()) return std::nullopt;
         return head.right->NEXTTIME;
     }
 
-    // Operations refused because the node was free (on a pool's AVAIL). Release
-    // builds only (debug builds assert first): a refused hold leaves the node
-    // never running, so this is the one place it shows.
+    /*
+     * Operations refused because the node was free (on a pool's AVAIL). Release
+     * builds only (debug builds assert first): a refused hold leaves the node
+     * never running, so this is the one place it shows.
+     */
     [[nodiscard]] std::uint32_t refused() const noexcept { return refused_; }
 
-    // All zero unless KNUTH_KERNEL_STATS is defined
+    /* All zero unless KNUTH_KERNEL_STATS is defined. */
     [[nodiscard]] const WaitListStats& stats() const noexcept { return stats_; }
     [[nodiscard]] std::uint32_t length() const noexcept { return length_; }
-         
+
 private:
     WaitNode head;
+    std::atomic<WakeNode*> woken_{nullptr};
     std::uint32_t refused_ = 0;     // see refused()
     std::uint32_t length_ = 0;      // nodes in the list (counted with KNUTH_KERNEL_STATS)
     WaitListStats stats_{};
 
-    void unlink_node(WaitNode& node) noexcept {
+    void unlink_node(WaitNode& node) noexcept 
+    {
         // A node that is not held points to itself: unlinking it changes nothing
-        if constexpr (WAIT_LIST_STATS) {
+        if constexpr (WAIT_LIST_STATS) 
+        {
             if (node.right != &node) --length_;
         }
         node.left->right = node.right;
@@ -201,7 +272,8 @@ private:
     }
 
     // Sort node into WAIT list using left and right
-    void sortin(WaitNode& C) noexcept {
+    void sortin(WaitNode& C) noexcept 
+    {
         // Sentinel: the head gets C's own time. is_less(C, head) is then false, so
         // the walk always stops at the head and the loop needs no "P != &head"
         // test. Knuth's fixed sentinel (a head time of 0) cannot work on a clock
@@ -245,13 +317,15 @@ private:
             // "memory": the assembly reads memory the compiler can't see
 #else
         // Compare NEXTTIME fields right to left
-        while (is_less(C.NEXTTIME, P->NEXTTIME)) {
+        while (is_less(C.NEXTTIME, P->NEXTTIME)) 
+        {
             P = P->left;
             if constexpr (WAIT_LIST_STATS) ++walked;
         }
 #endif
 
-        if constexpr (WAIT_LIST_STATS) {
+        if constexpr (WAIT_LIST_STATS) 
+        {
             ++stats_.sortins;
             stats_.length_sum += length_;
             if (length_ > stats_.length_max) stats_.length_max = length_;
