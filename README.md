@@ -159,3 +159,4 @@ I planned to go through TAOCP in Python, until I saw that Knuth writes his progr
 - *When a level had to wake a node on another level, suggested an events circle per poster, which is a bad design: a circle for every pair. I made each node know its level instead, so every operation goes to the node's own list.*
 - *Suggested templates and constexprs in Kernel.*
 - *Wrote the CI job.*
+- *Told that adding a `Trace Node` to a priority level 15 would break the "A program changes only its own nodes" rule, as it requires between priority levels interaction, e.g. from level 14 to level 15. I provided kernel.wake machinery which solves the interpriority calling without breaking any rule.*

@@ -6,7 +6,6 @@
 #include <cstdint>
 #include <optional>
 
-
 /*
  * Knuth (§2.2.5): about 10 nodes wait at a time, and SORTIN is the main cost.
  * WaitListStats checks both. The counters run only with KNUTH_KERNEL_STATS
@@ -195,7 +194,7 @@ public:
      */
     void take_woken(std::uint32_t now) noexcept 
     {
-        if (!has_woken()) return;   // the hot path: ldr + cbz
+        if (!has_woken()) return;
         WakeNode* n = woken_.exchange(nullptr, std::memory_order_acquire);
         while (n) 
         {
