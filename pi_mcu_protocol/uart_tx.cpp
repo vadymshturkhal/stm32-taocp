@@ -14,6 +14,7 @@
  *   0: USART1. CubeMX sets up its DMA (hdma_usart1_tx, DMA1 channel 1), links
  *      it to huart1 and generates DMA1_Channel1_IRQHandler().
  */
+#include <atomic>
 #include <cstring>
 #include <cstdint>
 #include "main.h"                  /* LINK_HUART, LINK_OVER_STLINK, HAL */
@@ -21,12 +22,19 @@
 #include "circle_of_buffers.hpp"
 
 /*
+ * Both 0 in a correct run. Atomic: tx_start() runs at two priorities (Commit on the
+ * producer's level, TxCplt/OnError in the TX interrupt), so a plain ++ could lose one.
+ */
+std::atomic<std::uint32_t> tx_hal_refused{0};      // HAL_UART_Transmit_DMA refused
+std::atomic<std::uint32_t> tx_errors_ignored{0};   // UART_TX_OnError while the TX ran
+
+/*
  * Called from the TX interrupt after a line is freed (complete or error).
  * Weak and empty here; a producer that stops on a full circle defines it.
  */
 extern "C" __attribute__((weak)) void UART_TX_OnLineDone(void) {}
 
-// private to the file instead of a static on every line
+/* Private to the file instead of a static on every line. */
 namespace {
 struct TxLine
 {
@@ -41,15 +49,30 @@ std::uint32_t tx_dropped = 0;
 DMA_HandleTypeDef hdma_link_tx;    // LPUART1 TX on DMA1 channel 2
 #endif
 
-// Start DMA on the oldest red line if the device is idle.
-// main and the TX-complete interrupt both call it; DEVICE_BUFFER keeps them apart.
+/*
+ * Start DMA on the oldest red line if the device is idle.
+ *
+ * Called from UART_TX_Commit() (the producer's level) and from the TX interrupt
+ * (HAL_UART_TxCpltCallback, UART_TX_OnError; priority 0). start_operation() is a load of
+ * DEVICE_BUFFER, then a store, not one atomic step, and that is still safe: the
+ * interrupt runs only while a line is in flight, so DEVICE_BUFFER is already set and the
+ * producer's start_operation() returns nullptr; when DEVICE_BUFFER is empty no transfer
+ * is out, so no TX interrupt can come between the load and the store. The interrupt
+ * can't be preempted by the producer. Anything that frees a line from the producer's side
+ * (a watchdog's abort) breaks this and must mask the TX interrupt while it does.
+ *
+ * HAL refusing is not expected: HAL sets gState to READY before it calls
+ * HAL_UART_TxCpltCallback(), and the producer only gets here with the device idle.
+ * If it happens, the line stays first and the next Commit or completion retries it.
+ */
 void tx_start()
 {
     if (TxLine* buffer = tx_circle.start_operation())
     {
         if (HAL_UART_Transmit_DMA(LINK_HUART, buffer->data, static_cast<std::uint16_t>(buffer->len)) != HAL_OK)
         {
-        	tx_circle.cancel_operation();  // HAL_BUSY: stays first, retried next time
+            tx_circle.cancel_operation();
+            tx_hal_refused.fetch_add(1, std::memory_order_relaxed);
         }
         else
         {
@@ -96,6 +119,10 @@ extern "C" void DMA1_Channel2_IRQHandler(void)
 
 std::uint32_t UART_TX_Dropped(void) { return tx_dropped; }
 
+std::uint32_t UART_TX_HalRefused(void) { return tx_hal_refused.load(std::memory_order_relaxed); }
+
+std::uint32_t UART_TX_ErrorsIgnored(void) { return tx_errors_ignored.load(std::memory_order_relaxed); }
+
 int UART_TX_Send(const char* data, std::size_t len)
 {
     if (len == 0 || len > UART_TX_LINE_SIZE) return UART_TX_BAD_LENGTH;  // a bug
@@ -130,7 +157,19 @@ int UART_TX_Commit(std::size_t len)
 
 void UART_TX_OnError(void)
 {
-	tx_circle.operation_is_completed();   // the DMA stopped: the line is lost
+    /*
+     * HAL ends a TX transfer that failed (UART_EndTxTransfer: gState = READY). If the TX
+     * still runs, this call is wrong (HAL_UART_ErrorCallback only calls it on a TX DMA
+     * error): keep the line, and count it. With no line in flight, operation_is_completed()
+     * refuses and counts instead.
+     */
+    if (LINK_HUART->gState != HAL_UART_STATE_READY)
+    {
+        tx_errors_ignored.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+
+    tx_circle.operation_is_completed();
     tx_start();
     UART_TX_OnLineDone();
 }

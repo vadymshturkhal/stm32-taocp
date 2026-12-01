@@ -11,33 +11,51 @@ extern "C" {
 
 #define UART_TX_LINE_SIZE 300
 
-/* Called from the TX interrupt after a line is freed (complete or error). Weak and
- * empty in uart_tx.cpp; a producer that stops on a full circle defines it. */
+/*
+ * Called from the TX interrupt after a line is freed (complete or error). Weak and
+ * empty in uart_tx.cpp; a producer that stops on a full circle defines it.
+ */
 void UART_TX_OnLineDone(void);
 
-/* Call once after BSP_COM_Init() / MX_USART1_UART_Init(), before the first send.*/
+/* Call once after BSP_COM_Init() / MX_USART1_UART_Init(), before the first send. */
 void UART_TX_Init(void);
 
-/* What UART_TX_Send() and UART_TX_Commit() return */
+/* What UART_TX_Send() and UART_TX_Commit() return. */
 enum { UART_TX_OK = 0, UART_TX_BAD_LENGTH = 1, UART_TX_FULL = 2, UART_TX_NOT_BEGUN = 3 };
 
-/* Queue one line of len bytes (1...UART_TX_LINE_SIZE). Never waits. Returns UART_TX_OK,
- * UART_TX_BAD_LENGTH (a bug in the caller), or UART_TX_FULL (counted, see UART_TX_Dropped). */
+/*
+ * Queue one line of len bytes (1...UART_TX_LINE_SIZE). Never waits. Returns UART_TX_OK,
+ * UART_TX_BAD_LENGTH (a bug in the caller), or UART_TX_FULL (counted, see UART_TX_Dropped).
+ */
 int UART_TX_Send(const char *data, size_t len);
 
 /* Lines refused because all buffers were busy, since start-up. */
 uint32_t UART_TX_Dropped(void);
 
-/* From HAL_UART_ErrorCallback on a DMA error: drop the line, keep sending. */
+/*
+ * Both 0 in a correct run:
+ *   UART_TX_HalRefused():    HAL_UART_Transmit_DMA refused to start a line (it waits for a retry)
+ *   UART_TX_ErrorsIgnored(): UART_TX_OnError() calls while the TX still ran (the line was kept)
+ */
+uint32_t UART_TX_HalRefused(void);
+uint32_t UART_TX_ErrorsIgnored(void);
+
+/*
+ * From HAL_UART_ErrorCallback when the TX DMA failed (HAL_DMA_ERROR_TE on hdmatx):
+ * drop the line, keep sending.
+ */
 void UART_TX_OnError(void);
 
-/* Create a line inside of DMA buffer. 
- * Gives the free buffer with UART_TX_LINE_SIZE or NULL. */
+/*
+ * Create a line inside a DMA buffer.
+ * Gives the free buffer, UART_TX_LINE_SIZE bytes, or NULL.
+ */
 char* UART_TX_Begin(void);
 
-/* Queue the line UART_TX_Begin() gave, len bytes (1...UART_TX_LINE_SIZE). Never waits.
+/*
+ * Queue the line UART_TX_Begin() gave, len bytes (1...UART_TX_LINE_SIZE). Never waits.
  * Returns UART_TX_OK, UART_TX_BAD_LENGTH (a bug in the caller), or UART_TX_NOT_BEGUN
- * (a bug: no UART_TX_Begin() before it, or a second Commit; nothing is sent). 
+ * (a bug: no UART_TX_Begin() before it, or a second Commit; nothing is sent).
  */
 int UART_TX_Commit(size_t len);
 
