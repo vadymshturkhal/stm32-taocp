@@ -46,9 +46,7 @@ target_include_directories(elevator PRIVATE
 target_compile_definitions(elevator PRIVATE
     STM32G431xx
     $<$<BOOL:${KNUTH_KERNEL_STATS}>:KNUTH_KERNEL_STATS>
-    # the hot path into CCM SRAM (stm32g431rb.ld's .ccmram), except in a stats build:
-    # its counts don't depend on where the code runs, and the counters would fill the CCM
-    $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<NOT:$<BOOL:${KNUTH_KERNEL_STATS}>>>:KERNEL_HOT_CCM>
+    $<$<COMPILE_LANGUAGE:CXX>:KERNEL_HOT_CCM>   # the hot path into CCM SRAM (stm32g431rb.ld's .ccmram); stats builds stay in flash (kernel_hot.hpp)
 )
 # The flags of the CubeIDE project the reference numbers come from: -O3 everywhere,
 # -flto and -DNDEBUG on the C++ only
