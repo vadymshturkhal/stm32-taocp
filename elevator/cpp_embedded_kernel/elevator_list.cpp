@@ -1,6 +1,6 @@
 #include "elevator_list.hpp"
 
-void ElevatorList::delete_node(ElevatorNode& node) noexcept {
+KERNEL_HOT void ElevatorList::delete_node(ElevatorNode& node) noexcept {
     node.left2->right2 = node.right2;
     node.right2->left2 = node.left2;
 
@@ -8,7 +8,7 @@ void ElevatorList::delete_node(ElevatorNode& node) noexcept {
     node.left2 = node.right2 = &node;
 }
 
-void ElevatorList::insert_at_rear(ElevatorNode& node) noexcept {
+KERNEL_HOT void ElevatorList::insert_at_rear(ElevatorNode& node) noexcept {
     ElevatorNode* Q = head.left2;
     node.left2 = Q;
     head.left2 = &node;
@@ -16,6 +16,6 @@ void ElevatorList::insert_at_rear(ElevatorNode& node) noexcept {
     node.right2 = &head;
 }
 
-bool ElevatorList::is_empty() const noexcept {
+KERNEL_HOT bool ElevatorList::is_empty() const noexcept {
     return head.right2 == &head;
 }

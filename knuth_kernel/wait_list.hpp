@@ -7,6 +7,19 @@
 #include <optional>
 
 /*
+ * KERNEL_HOT marks a function on the kernel's hot path: a level's handler, a step.
+ * A port may place these in fast memory: <kernel_hot.hpp> on the include path defines
+ * it (the stm32g4 port: CCM SRAM, when the build's linker script has a .ccmram section).
+ * Otherwise it is empty, as on the PC.
+ */
+#if __has_include(<kernel_hot.hpp>)
+#include <kernel_hot.hpp>
+#endif
+#ifndef KERNEL_HOT
+#define KERNEL_HOT
+#endif
+
+/*
  * Knuth (§2.2.5): about 10 nodes wait at a time, and SORTIN is the main cost.
  * WaitListStats checks both. The counters run only with KNUTH_KERNEL_STATS
  * defined; set it for the whole program (a compiler flag), so every file sees the
@@ -172,13 +185,15 @@ public:
         if constexpr (WAIT_LIST_STATS) ++length_;
     }
 
-    /*
-     * Push node on the wake stack from any priority.
-     * If false: node was already woken and not taken.
-     */
+    /* Push node on the wake stack from any priority. */
     bool wake(WakeNode& node) noexcept 
     {
+        /* 
+         * Set is_woken to true and return its old value. 
+         * If old value is true the node is already on the stack and this wake merges.
+         */
         if (node.is_woken.exchange(true, std::memory_order_acquire)) return false;
+        
         WakeNode* top = woken_.load(std::memory_order_relaxed);
         do 
         {

@@ -1,7 +1,7 @@
 #include <cstdint>
 #include "elevator_simulation.hpp"
 
-void ElevatorSimulation::start(std::uint32_t users_quantity, std::uint32_t now_ticks) noexcept {
+KERNEL_HOT void ElevatorSimulation::start(std::uint32_t users_quantity, std::uint32_t now_ticks) noexcept {
     t0 = now_ticks;
     TIME = 0;
     kernel.attach<ELEVATOR_LEVEL>(elevator.ELEV1);
@@ -12,13 +12,13 @@ void ElevatorSimulation::start(std::uint32_t users_quantity, std::uint32_t now_t
 
 // Not in MIX: with a shared kernel the WAIT list never empties, so the elevator
 // ends when all its users are done and its own nodes are idle, dormant at E1
-bool ElevatorSimulation::finished() const noexcept {
+KERNEL_HOT bool ElevatorSimulation::finished() const noexcept {
     return users.done()
         && !elevator.ELEV1.is_held() && !elevator.ELEV2.is_held() && !elevator.ELEV3.is_held()
         && elevator.ELEV1.get_next_inst() == &Elevator::E1;
 }
 
-void ElevatorSimulation::decision(WaitNode::NextInst caller) noexcept {
+KERNEL_HOT void ElevatorSimulation::decision(WaitNode::NextInst caller) noexcept {
     // D1. Decision necessary?
     if (elevator.STATE != 0) return;
     

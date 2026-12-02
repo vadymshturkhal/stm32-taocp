@@ -28,7 +28,8 @@ extern KernelStats kernel_stats_level_15;  // level_15's (PendSV)
 
 void kernel_port_init(void);        // callable from main.c
 void kernel_port_start(void);       // main's kick, once its programs are set up: rings every level
-void kernel_PendSV_Handler(void);   // called from PendSV_Handler: runs level 15
+/* PendSV_Handler (level 15), CORDIC_IRQHandler (level 14) and TIM2_IRQHandler are defined
+ * in kernel_port.cpp: the application defines none of them */
 #ifdef USE_HAL_DRIVER
 void HAL_Tick_From_TIM2(void);      // HAL_GetTick from TIM2, SysTick off (HAL builds only)
 #endif

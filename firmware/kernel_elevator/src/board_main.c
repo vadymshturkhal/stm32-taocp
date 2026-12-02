@@ -35,11 +35,7 @@ volatile uint32_t elevator_phase __attribute__((used)) = ELEVATOR_PHASE_CPP;
 static uint32_t elevator_start_us;
 static uint32_t elevator_dwt_overhead;          /* the cost of reading CYCCNT twice */
 
-/* PendSV runs kernel level 15 */
-void PendSV_Handler(void)
-{
-  kernel_PendSV_Handler();
-}
+/* PendSV_Handler (kernel level 15) is the kernel port's, in kernel_port.cpp */
 
 /* Set up the C++ elevator, time it, and hand it to the kernel */
 static void elevator_start_cpp(void)

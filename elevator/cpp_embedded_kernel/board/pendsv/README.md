@@ -45,10 +45,9 @@ PC and the earlier board runs), no refused operations, CPU idle 99.8 % of the
   `ElevatorSimulation` and `ElevatorList` (`arm-none-eabi-nm -S`); the kernel is
   header-only, so its list code is inlined into them. With LTO the helpers
   (`decision`, `E6B`, `U2`, ...) are inlined into the steps too.
-- **The kernel's handlers** are `kernel_PendSV_Handler` (the drain loop with
-  `Kernel::step`, `pend_next()` and the stats), `PendSV_Handler` and
-  `TIM2_IRQHandler`; with LTO `kernel_PendSV_Handler` is inlined into
-  `PendSV_Handler`. `kernel_port_init` (84 B, run once) is left out: with LTO
+- **The kernel's handlers** are `PendSV_Handler` and `CORDIC_IRQHandler` (the
+  drain loop with `Kernel::step`, `pend_next()` and the stats) and
+  `TIM2_IRQHandler`. `kernel_port_init` (84 B, run once) is left out: with LTO
   it is inlined into `main`.
 - `-O3 -flto` buys 6 % (14 cycles per step) for 23 % more flash than `-O2`.
 
@@ -181,22 +180,13 @@ that layout.
    `../Core/Src/knuth_kernel` and `../Core/Src/knuth_kernel/port/stm32g4`.
 3. **C++ flags:** GNU++20 or later, `-fno-exceptions -fno-rtti
    -fno-use-cxa-atexit -fno-threadsafe-statics`; `NDEBUG` for measurements.
-4. **The PendSV hook** in `Core/Src/stm32g4xx_it.c` (CubeMX generates
-   `PendSV_Handler`; the call goes in its USER CODE block, so it survives
-   regeneration):
-   ```c
-   /* USER CODE BEGIN Includes */
-   #include "kernel_port.hpp"
-   ...
-   void PendSV_Handler(void)
-   {
-     /* USER CODE BEGIN PendSV_IRQn 0 */
-     kernel_PendSV_Handler();
-   ```
-   PendSV runs level 15. `TIM2_IRQHandler` and `CORDIC_IRQHandler` (level 14) are
-   defined in `kernel_port.cpp`: TIM2 and the CORDIC are not configured in the
-   `.ioc`, so CubeMX generates neither, and the port's ones replace the startup
-   file's weak aliases.
+4. **No PendSV handler from CubeMX:** in the `.ioc`, NVIC → Code generation →
+   PendSV, untick "Generate IRQ handler". `PendSV_Handler` (level 15),
+   `TIM2_IRQHandler` and `CORDIC_IRQHandler` (level 14) are all defined in
+   `kernel_port.cpp` and replace the startup file's weak aliases. TIM2 and the
+   CORDIC are not configured in the `.ioc`, so CubeMX generates neither of those
+   anyway. A generated `PendSV_Handler` would make the link fail with two
+   definitions.
 5. `TICKS_PER_TIME_UNIT` in `elevator_constants.hpp`: 1000 (1 Knuth unit =
    1 ms, a 10.4 s run). Any value gives the same steps and checksum.
 

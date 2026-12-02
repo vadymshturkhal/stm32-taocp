@@ -92,7 +92,7 @@ In USER CODE blocks, so CubeMX's regeneration keeps them:
 | `main.c`, includes | `start_cpp_elevator_simulation.h`, `kernel_port.hpp`, `stack_guard.h` |
 | `main.c`, `USER CODE BEGIN 1` | `stack_guard_init();`, first, before `HAL_Init()` |
 | `main.c`, after the clock | `kernel_port_init();`; after the peripherals `HAL_Tick_From_TIM2();` (SysTick off); then the elevator's setup and `kernel_port_start();` |
-| `stm32g4xx_it.c`, `PendSV_Handler`, `USER CODE BEGIN PendSV_IRQn 0` | `kernel_PendSV_Handler();`: kernel level 15 |
+| the `.ioc`: NVIC → Code generation → PendSV | "Generate IRQ handler" off: the kernel port defines `PendSV_Handler` (kernel level 15) |
 | `stm32g4xx_it.c`, `HardFault_Handler`, `USER CODE BEGIN HardFault_IRQn 0` | `__asm volatile("b stack_guard_hard_fault");`: the [stack guard](../../../knuth_kernel/port/stm32g4/SCHEME.md#the-stack-guard-stack_guardc)'s record |
 | none | `CORDIC_IRQHandler` (kernel level 14) and `TIM2_IRQHandler` are in `kernel_port.cpp`. Leave TIM2 and the CORDIC unconfigured in the `.ioc`, so CubeMX generates neither |
 | the linker script | `_Stack_Guard_Size = 128;` and its three `ASSERT`s, as in [firmware/kernel_elevator/stm32g431rb.ld](../../../firmware/kernel_elevator/stm32g431rb.ld) |

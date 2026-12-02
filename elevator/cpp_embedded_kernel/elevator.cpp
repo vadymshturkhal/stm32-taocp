@@ -6,16 +6,16 @@
 #include "trace.hpp"
 #include "users.hpp"
 
-void Elevator::E1A() noexcept { ELEV1.set_next_inst(&E1); }
-void Elevator::E2A(std::uint32_t delay) noexcept { simulation.holdc(ELEV1, delay, &E2); }
-void Elevator::E4A(std::uint32_t delay) noexcept { simulation.holdc(ELEV1, delay, &E4); }
-void Elevator::E5A(std::uint32_t delay) noexcept { simulation.holdc(ELEV2, delay, &E5); }
+KERNEL_HOT void Elevator::E1A() noexcept { ELEV1.set_next_inst(&E1); }
+KERNEL_HOT void Elevator::E2A(std::uint32_t delay) noexcept { simulation.holdc(ELEV1, delay, &E2); }
+KERNEL_HOT void Elevator::E4A(std::uint32_t delay) noexcept { simulation.holdc(ELEV1, delay, &E4); }
+KERNEL_HOT void Elevator::E5A(std::uint32_t delay) noexcept { simulation.holdc(ELEV2, delay, &E5); }
 
 // [Wait for call]
-void Elevator::E1(WaitNode& /*node*/, std::uint32_t /*now*/) noexcept {}
+KERNEL_HOT void Elevator::E1(WaitNode& /*node*/, std::uint32_t /*now*/) noexcept {}
 
 // [Change of state?]
-void Elevator::E2(WaitNode& node, std::uint32_t /*now*/) noexcept {
+KERNEL_HOT void Elevator::E2(WaitNode& node, std::uint32_t /*now*/) noexcept {
     ElevatorSimulation& sim = begin_step(node);
     Elevator& elevator = sim.elevator;
 
@@ -70,9 +70,9 @@ void Elevator::E2(WaitNode& node, std::uint32_t /*now*/) noexcept {
 }
 
 // [Open door]
-void Elevator::E3(WaitNode& node, std::uint32_t /*now*/) noexcept { begin_step(node).elevator.E3_impl(); }
+KERNEL_HOT void Elevator::E3(WaitNode& node, std::uint32_t /*now*/) noexcept { begin_step(node).elevator.E3_impl(); }
 
-void Elevator::E3_impl() noexcept {
+KERNEL_HOT void Elevator::E3_impl() noexcept {
     trace(simulation, "E3", "Elevator doors start to open");
 
     // If activity already scheduled: remove it from WAIT list
@@ -101,7 +101,7 @@ void Elevator::E3_impl() noexcept {
 }
 
 // [Let people out, in]
-void Elevator::E4(WaitNode& node, std::uint32_t) noexcept {
+KERNEL_HOT void Elevator::E4(WaitNode& node, std::uint32_t) noexcept {
     ElevatorSimulation& sim = begin_step(node);
     Elevator& elevator = sim.elevator;
 
@@ -174,7 +174,7 @@ void Elevator::E4(WaitNode& node, std::uint32_t) noexcept {
 }
 
 // [Close door]
-void Elevator::E5(WaitNode& node, std::uint32_t /*now*/) noexcept {
+KERNEL_HOT void Elevator::E5(WaitNode& node, std::uint32_t /*now*/) noexcept {
     ElevatorSimulation& sim = begin_step(node);
     Elevator& elevator = sim.elevator;
 
@@ -202,7 +202,7 @@ void Elevator::E5(WaitNode& node, std::uint32_t /*now*/) noexcept {
 }
 
 // [Prepare to move]
-void Elevator::E6(WaitNode& node, std::uint32_t /*now*/) noexcept {
+KERNEL_HOT void Elevator::E6(WaitNode& node, std::uint32_t /*now*/) noexcept {
     ElevatorSimulation& sim = begin_step(node);
     Elevator& elevator = sim.elevator;
 
@@ -225,7 +225,7 @@ void Elevator::E6(WaitNode& node, std::uint32_t /*now*/) noexcept {
     elevator.E6B();
 }
 
-void Elevator::E6B() noexcept {
+KERNEL_HOT void Elevator::E6B() noexcept {
     // If STATE == NEUTRAL: go to E1 and wait
     if (STATE == 0) {
         E1A();  // NOTE: can skip this line
@@ -246,9 +246,9 @@ void Elevator::E6B() noexcept {
 }
 
 // [Go up a floor]
-void Elevator::E7(WaitNode& node, std::uint32_t /*now*/) noexcept { begin_step(node).elevator.E7_impl(); }
+KERNEL_HOT void Elevator::E7(WaitNode& node, std::uint32_t /*now*/) noexcept { begin_step(node).elevator.E7_impl(); }
 
-void Elevator::E7_impl() noexcept {
+KERNEL_HOT void Elevator::E7_impl() noexcept {
     trace(simulation, "E7", "Elevator moving up");
 
     FLOOR += 1;
@@ -259,7 +259,7 @@ void Elevator::E7_impl() noexcept {
 }
 
 // [Move up]
-void Elevator::E7_continue(WaitNode& node, std::uint32_t /*now*/) noexcept {
+KERNEL_HOT void Elevator::E7_continue(WaitNode& node, std::uint32_t /*now*/) noexcept {
     ElevatorSimulation& sim = begin_step(node);
     Elevator& elevator = sim.elevator;
 
@@ -295,9 +295,9 @@ void Elevator::E7_continue(WaitNode& node, std::uint32_t /*now*/) noexcept {
 }
 
 // [Go down a floor]
-void Elevator::E8(WaitNode& node, std::uint32_t /*now*/) noexcept { begin_step(node).elevator.E8_impl(); }
+KERNEL_HOT void Elevator::E8(WaitNode& node, std::uint32_t /*now*/) noexcept { begin_step(node).elevator.E8_impl(); }
 
-void Elevator::E8_impl() noexcept {
+KERNEL_HOT void Elevator::E8_impl() noexcept {
     trace(simulation, "E8", "Elevator moving down");
 
     // DEC4 1
@@ -309,7 +309,7 @@ void Elevator::E8_impl() noexcept {
 }
 
 // [Move down]
-void Elevator::E8_continue(WaitNode& node, std::uint32_t /*now*/) noexcept {
+KERNEL_HOT void Elevator::E8_continue(WaitNode& node, std::uint32_t /*now*/) noexcept {
     ElevatorSimulation& sim = begin_step(node);
     Elevator& elevator = sim.elevator;
 
@@ -345,7 +345,7 @@ void Elevator::E8_continue(WaitNode& node, std::uint32_t /*now*/) noexcept {
 }
 
 // [Set inaction indicator]
-void Elevator::E9(WaitNode& node, std::uint32_t /*now*/) noexcept {
+KERNEL_HOT void Elevator::E9(WaitNode& node, std::uint32_t /*now*/) noexcept {
     ElevatorSimulation& sim = begin_step(node);
     Elevator& elevator = sim.elevator;
 

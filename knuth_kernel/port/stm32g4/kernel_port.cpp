@@ -159,7 +159,7 @@ extern "C" void HAL_Tick_From_TIM2(void)
 }
 #endif  // USE_HAL_DRIVER
 
-extern "C" void TIM2_IRQHandler(void)
+extern "C" KERNEL_HOT void TIM2_IRQHandler(void)
 {
     const uint32_t sr = TIM2->SR;
 #ifdef USE_HAL_DRIVER
@@ -238,13 +238,19 @@ static_assert(level_config[level_index(14)].irq == CORDIC_IRQn, "level 14 runs i
 static_assert(level_config[level_index(15)].irq == PendSV_IRQn, "level 15 runs in PendSV_Handler");
 
 /* Level 14 (the elevator): CORDIC's vector, pended by ring_at<14>(). The CORDIC itself stays off */
-extern "C" void CORDIC_IRQHandler(void)
+extern "C" KERNEL_HOT void CORDIC_IRQHandler(void)
 {
     run_level<14>();
 }
 
-/* Level 15, called from PendSV_Handler */
-extern "C" void kernel_PendSV_Handler(void)
+/*
+ * Level 15: the port's own PendSV_Handler, so with KERNEL_HOT_CCM the vector points
+ * straight into CCM SRAM (a C handler that called a CCM function went through a veneer,
+ * and LTO would inline the callee back into flash). The application must not define
+ * another one: in a CubeIDE project, PendSV's "Generate IRQ handler" is off in the .ioc,
+ * or the link fails with two definitions.
+ */
+extern "C" KERNEL_HOT void PendSV_Handler(void)
 {
     run_level<15>();
 }

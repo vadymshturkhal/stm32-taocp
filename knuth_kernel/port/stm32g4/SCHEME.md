@@ -5,8 +5,8 @@ levels run the kernel. There is one `Kernel`, and it holds a WAIT list per level
 each level also has its own stats:
 
 - **level 14**, run by `CORDIC_IRQHandler` (CORDIC's spare vector): the elevator;
-- **level 15**, run by PendSV: the background work, the trace drain and
-  `tx_watchdog` (phase 3). It is empty for now.
+- **level 15**, run by PendSV: the background work, for now the trace drain (with
+  `TRACE`).
 
 The levels are a table in [kernel_port_priorities.hpp](kernel_port_priorities.hpp).
 Each node knows its level: `kernel.attach<P>(node)` points the node at level P's
@@ -14,9 +14,9 @@ WAIT list, and every later `hold`, `holdc`, `immed` and `cancel` on it goes to t
 list. Only a level's handler touches that level's list (rule 1), so the levels need
 no locks; the NVIC does the preemption.
 
-No ISR can wake a node yet. The events circle that did it was removed: see
-[SCHEME_EVENTS.md](SCHEME_EVENTS.md). The button and the I2C DMA will be the first
-to need the new way.
+An ISR or another level wakes a node with `kernel_wake<P>(node)`, the wake stack: see
+[SCHEME_EVENTS.md](SCHEME_EVENTS.md). The elevator's `trace()` on level 14 wakes the
+trace drain on level 15 this way.
 
 **Measured** (the bare build, 66 users): the same 544 steps, checksum 2487227626
 and 473 wakes as with the one PendSV kernel, the same maximum lateness, 5 µs, and
@@ -44,7 +44,6 @@ in a scratch build, not in the repo).
                   │        kernel_port_start(): ring every   │
                   │          level once (rule 1 from here)   │
                   │ loop:  Link_Poll                         │
-                  │        cpp_elevator_trace_poll           │
                   │        done? → stop, finish              │
                   │        __disable_irq                     │
                   │        kernel_port_sleep ◄─ here         │
@@ -60,11 +59,13 @@ in a scratch build, not in the repo).
                                │ tail-chain, no return to main
                                ▼
   level 14 (prio 14)  CORDIC_IRQHandler → run_level<14>(): the elevator
-  level 15 (prio 15)  PendSV_Handler → kernel_PendSV_Handler → run_level<15>()
-                      (empty until phase 3); level 14 preempts it
+  level 15 (prio 15)  PendSV_Handler (the port's) → run_level<15>():
+                      the trace drain; level 14 preempts it
 
   run_level<P>(), the same loop for every level P (level_at<P>()):
   ┌──────────────────────────────────────────────────────────┐
+  │ has_woken<P>()? → take_woken<P>(now()): each woken node  │
+  │   immed, first in the list (SCHEME_EVENTS.md)            │
   │ for (;;) {                                               │
   │   t = now()                                              │
   │   kernel.step<P>(t) ── nothing due? ── break             │
@@ -110,7 +111,8 @@ Priorities: TIM2 2 (the highest of these), 3 kept for the ISRs that will wake
 nodes, then the kernel levels, 14 and 15. `level_config`'s `static_assert`s keep
 every level at 4..15, below the real interrupts, so the kernel never delays one
 (`main` masks them only around `__WFI`). Any context may ring a level (a single
-register write); no ISR and no other level may change a level's list.
+register write) or wake a node with `kernel_wake<P>`; no ISR and no other level may
+change a level's list.
 
 ## Edge cases
 
@@ -135,7 +137,7 @@ and rings the level: it runs again at once.
 
 **TIM2 matches during a drain.** It happens whenever a level runs for another
 reason while its `CCRx` holds a deadline still ahead: `main`'s
-`kernel_port_start()`, or `arm()`'s race check (later also an ISR waking a node).
+`kernel_port_start()`, `arm()`'s race check, or a `kernel_wake`.
 If the drain is still running when `CNT` reaches `CCRx`, TIM2 (priority 2) preempts
 it for a moment and rings the level again. After this run ends, the level runs once
 more, finds nothing due and arms again. One wasted pass, harmless. Once the button
@@ -206,8 +208,7 @@ could preempt and undo; so both enables are set once, in `kernel_port_init()`.
 | Name | What it does |
 |------|--------------|
 | `CORDIC_IRQHandler` | level 14: `run_level<14>()`. CORDIC's vector used as a spare software interrupt; the CORDIC itself stays off. Defined in the port, it replaces the startup file's weak alias, so CubeMX needs no change |
-| `PendSV_Handler` | level 15's exception handler (in `stm32g4xx_it.c` in the CubeIDE projects, in `board_main.c` in the bare build); only calls `kernel_PendSV_Handler()` |
-| `kernel_PendSV_Handler()` | `run_level<15>()`. `extern "C"`, so the C handler can call this C++ function |
+| `PendSV_Handler` | level 15's exception handler, defined by the port (`kernel_port.cpp`): `run_level<15>()`. With `KERNEL_HOT_CCM` it is in CCM SRAM, and the vector points straight at it. The CubeIDE projects don't generate one (the `.ioc`: PendSV, "Generate IRQ handler" off) |
 | the handlers' `static_assert`s | the table must name `CORDIC_IRQn` for level 14 and `PendSV_IRQn` for level 15: the vector table fixes which handler runs which level |
 | `run_level<P>()` | one run of level P (`level_at<P>()`): the drain loop on level P's list (`kernel.step<P>`), the stats into `level.stats`, then `arm<P>()`. A template on the priority, so the level is known at compile time; each level gets its own copy, inlined into its handler. A higher level can preempt it between or inside steps |
 | `now()` | `TIM2->CNT`: the current time in µs, read again on every pass of the loop |
@@ -228,10 +229,11 @@ that nests stacks its frame on top of the one it preempted. The Cortex-M4 has
 no stack-limit register, so the guard is an MPU region at the stack's bottom.
 
 ```
-_estack  0x20008000  ┬ the stack: 896 of the 1 KB reserve, grows down; MSP starts here
+_estack  0x20005800  ┬ the stack: 896 of the 1 KB reserve, grows down; MSP starts here
+                     │ (the top of SRAM2: the CCM SRAM above it holds the hot path)
                      │ painted 0xDEADBEEF, measured by stack_guard_depth()
-         0x20007C80  ├ the guard: 128 bytes, no access (MPU region 0)
-         0x20007C00  ┴ the heap stops here (sbrk)
+         0x20005480  ├ the guard: 128 bytes, no access (MPU region 0)
+         0x20005400  ┴ the heap stops here (sbrk)
 ```
 
 | Name | What it does |

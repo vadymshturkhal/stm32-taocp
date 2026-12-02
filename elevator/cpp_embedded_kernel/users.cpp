@@ -5,7 +5,7 @@
 #include "trace.hpp"
 #include "elevator.hpp"
 
-void Users::start(std::uint32_t quantity) noexcept {
+KERNEL_HOT void Users::start(std::uint32_t quantity) noexcept {
     // USER1 node represents action U1 and it is initially the sole entry in the WAIT list
     users_quantity = quantity; 
     simulation.kernel.attach<ELEVATOR_LEVEL>(USER1);
@@ -14,7 +14,7 @@ void Users::start(std::uint32_t quantity) noexcept {
 
 // Users fabric
 // [Enter, prepare for successor]
-void Users::U1(WaitNode& node, std::uint32_t /*now*/) noexcept {
+KERNEL_HOT void Users::U1(WaitNode& node, std::uint32_t /*now*/) noexcept {
     ElevatorSimulation& sim = begin_step(node);
     Users& users = sim.users;
 
@@ -39,12 +39,12 @@ void Users::U1(WaitNode& node, std::uint32_t /*now*/) noexcept {
     users.add_user(*user, user_values.IN, user_values.OUT, user_values.GIVEUPTIME);
 }
 
-bool Users::done() const noexcept {
+KERNEL_HOT bool Users::done() const noexcept {
     // all created (U1 stopped re-holding itself) and every one left through U6_impl
     return user_id == users_quantity && !USER1.is_held() && active_users == 0;
 }
 
-void Users::add_user(ElevatorNode& user, std::uint32_t in, std::uint32_t out, std::uint32_t giveuptime) noexcept {
+KERNEL_HOT void Users::add_user(ElevatorNode& user, std::uint32_t in, std::uint32_t out, std::uint32_t giveuptime) noexcept {
     user.simulation = &simulation;
     user.set_next_inst(nullptr);
     user.IN = in;
@@ -61,7 +61,7 @@ void Users::add_user(ElevatorNode& user, std::uint32_t in, std::uint32_t out, st
 }
 
 // [Signal and wait]
-void Users::U2(ElevatorNode& user) noexcept {
+KERNEL_HOT void Users::U2(ElevatorNode& user) noexcept {
     Elevator& elevator = simulation.elevator;
 
     // 1. If FLOOR == IN
@@ -115,14 +115,14 @@ void Users::U2(ElevatorNode& user) noexcept {
 }
 
 // [Enter queue]
-void Users::U3(ElevatorNode& user) noexcept {
+KERNEL_HOT void Users::U3(ElevatorNode& user) noexcept {
     // Insert node at right end of QUEUE[IN]
     simulation.QUEUE[user.IN].insert_at_rear(user);
     U4A(user);
 }
 
 // [Give up]
-void Users::U4(WaitNode& node, std::uint32_t /*now*/) noexcept {
+KERNEL_HOT void Users::U4(WaitNode& node, std::uint32_t /*now*/) noexcept {
     ElevatorSimulation& sim = begin_step(node);
     Elevator& elevator = sim.elevator;
     Users& users = sim.users;
@@ -140,12 +140,12 @@ void Users::U4(WaitNode& node, std::uint32_t /*now*/) noexcept {
 }
 
 // [Wait GIVEUPTIME units]
-void Users::U4A(ElevatorNode& user) noexcept {
+KERNEL_HOT void Users::U4A(ElevatorNode& user) noexcept {
     simulation.holdc(user, user.GIVEUPTIME, &U4);
 }
 
 // [Get in]
-void Users::U5(WaitNode& node, std::uint32_t /*now*/) noexcept {
+KERNEL_HOT void Users::U5(WaitNode& node, std::uint32_t /*now*/) noexcept {
     ElevatorSimulation& sim = begin_step(node);
     ElevatorNode& user = static_cast<ElevatorNode&>(node);
 
@@ -181,13 +181,13 @@ void Users::U5(WaitNode& node, std::uint32_t /*now*/) noexcept {
 }
 
 // [Get out]
-void Users::U6(WaitNode& node, std::uint32_t /*now*/) noexcept {
+KERNEL_HOT void Users::U6(WaitNode& node, std::uint32_t /*now*/) noexcept {
     ElevatorSimulation& sim = begin_step(node);
     Users& users = sim.users;
     users.U6_impl(static_cast<ElevatorNode&>(node), true);
 }
 
-void Users::U6_impl(ElevatorNode& user, bool is_print) noexcept {
+KERNEL_HOT void Users::U6_impl(ElevatorNode& user, bool is_print) noexcept {
     if (is_print) {
         trace(simulation, "U6", "User {} gets out, leaves the system", user.id);
     }

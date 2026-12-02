@@ -47,7 +47,7 @@ __attribute__((used)) std::uint32_t drain_stalls = 0;        // the drain stoppe
 __attribute__((used)) std::uint32_t tx_wakes = 0;             // wakes from the TX interrupt after a stall: priority 0
 }
 
-void trace_wake() noexcept
+KERNEL_HOT void trace_wake() noexcept
 {
     ++trace_wakes;
     if (!kernel_wake<15>(drain_node)) ++trace_wakes_merged;

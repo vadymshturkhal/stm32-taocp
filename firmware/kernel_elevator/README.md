@@ -213,7 +213,8 @@ Needs: `curl`, `sha256sum`, `cmake` >= 3.20, `arm-none-eabi-gcc` >= 10
 `main` calls `stack_guard_init()` first
 ([stack_guard.c](../../knuth_kernel/port/stm32g4/stack_guard.c)). It paints the
 stack with `0xDEADBEEF` and makes the bottom 128 bytes of the 1 KB stack
-(`0x20007C00`–`0x20007C7F`, MPU region 0) inaccessible. An overflow becomes a
+(`0x20005400`–`0x2000547F`, MPU region 0; the stack tops out at `0x20005800`, under the
+CCM SRAM that holds the hot path) inaccessible. An overflow becomes a
 HardFault, which records the fault in `stack_guard_fault`, instead of silently
 overwriting the heap. `stack_used` in `elevator_cpp` is the deepest the stack
 went (painted): 228 of 896 bytes in a normal run. How it works:

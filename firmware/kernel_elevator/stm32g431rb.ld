@@ -1,13 +1,17 @@
-/* stm32g431rb.ld - STM32G431RB: 128 KB flash, 32 KB RAM
+/* stm32g431rb.ld - STM32G431RB: 128 KB flash, 32 KB SRAM (SRAM1 16 KB, SRAM2 6 KB, CCM 10 KB)
  *
  * The symbols the startup file (ST's startup_stm32g431xx.s) needs:
- * _estack, _sidata, _sdata, _edata, _sbss, _ebss; and "end" for sbrk.c. */
+ * _estack, _sidata, _sdata, _edata, _sbss, _ebss; and "end" for sbrk.c.
+ * main() copies the kernel's hot path (.ccmram) from _siccmram to _sccmram.._eccmram. */
 ENTRY(Reset_Handler)
 
 MEMORY
 {
-  FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 128K
-  RAM   (xrw) : ORIGIN = 0x20000000, LENGTH = 32K
+  FLASH  (rx)  : ORIGIN = 0x08000000, LENGTH = 128K
+  /* SRAM1 + SRAM2. The CCM SRAM is also aliased at 0x20005800, above them: it is used at
+   * its own address below, so the stack tops out at 0x20005800 */
+  RAM    (xrw) : ORIGIN = 0x20000000, LENGTH = 22K
+  CCMRAM (xrw) : ORIGIN = 0x10000000, LENGTH = 10K   /* on the core's I-bus: code without wait states */
 }
 
 _estack = ORIGIN(RAM) + LENGTH(RAM);   /* the stack grows down from the top */
@@ -92,6 +96,18 @@ SECTIONS
     . = ALIGN(4);
     _edata = .;
   } >RAM AT> FLASH
+
+  /* The kernel's hot path (KERNEL_HOT, knuth_kernel/port/stm32g4/kernel_hot.hpp): it runs
+   * from CCM SRAM and is loaded from flash; main() copies it before anything calls it */
+  _siccmram = LOADADDR(.ccmram);
+  .ccmram :
+  {
+    . = ALIGN(4);
+    _sccmram = .;
+    *(.ccmram) *(.ccmram*)
+    . = ALIGN(4);
+    _eccmram = .;
+  } >CCMRAM AT> FLASH
 
   /* Zeroed by the startup file */
   .bss :

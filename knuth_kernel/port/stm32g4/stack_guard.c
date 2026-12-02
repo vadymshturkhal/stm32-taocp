@@ -8,7 +8,7 @@ extern uint8_t _Stack_Guard_Size; // Address of the guard size
 volatile uint32_t is_stack_guard_on = 0;
 volatile StackGuardFault stack_guard_fault;
 
-/* Guard starts at 0x20007C00 for 0x400 _Min_Stack_Size */
+/* The stack's bottom, where the guard starts: _estack - _Min_Stack_Size (0x20005400 with _estack 0x20005800) */
 static uint32_t* stack_bottom(void)
 {
     return (uint32_t*)((uintptr_t)_estack - (uintptr_t)&_Min_Stack_Size);
