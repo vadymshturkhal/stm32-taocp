@@ -57,13 +57,15 @@ public:
     template <std::uint32_t P>
     bool step(std::uint32_t now) noexcept 
     {
-        /* i is computed at compile time. 
+        /* 
+         * i is computed at compile time. 
          * Example for two priorities 14, 15: P = 14 → 0, P = 15 → 1 
          */
         constexpr std::size_t i = index_of(P);
         static_assert(i < priorities.size(), "step: P isn't a kernel level");
 
-        /* step<14> compiled to = *(kernel + offset of wait_lists[i])
+        /* 
+         * step<14> compiled to = *(kernel + offset of wait_lists[i])
          * Example: 
          * ldr  r0, [r6, #84]  ; head.right
          * cmp  r0, r8         ; == &head? 
@@ -79,11 +81,12 @@ public:
 
         if(!list.is_node_ready(now)) return false;
 
-        // can remove if guard
+        // can remove 'if' guard
         if (WaitNode* n = list.delete_first()) {
             if (n->get_next_inst() == nullptr) ++null_steps_[i];
             n->run(now);
         }
+
         return true;
     }
 
