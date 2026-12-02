@@ -10,12 +10,14 @@
  * board builds (Elevator-Primes, firmware/kernel_elevator) do it in the first lines of
  * main().
  *
- * Without KERNEL_HOT_CCM, KERNEL_HOT stays empty and the code stays in flash. The stats
- * builds (KNUTH_KERNEL_STATS) leave it out on purpose: they count, and the counts don't
- * depend on where the code runs, while the counters would nearly fill the 10 KB.
+ * Without KERNEL_HOT_CCM, KERNEL_HOT stays empty and the code stays in flash. A stats
+ * build (KNUTH_KERNEL_STATS) stays in flash too, whatever the build system defines: it
+ * counts, the counts don't depend on where the code runs, and the counters would nearly
+ * fill the 10 KB. KNUTH_KERNEL_STATS is defined for the whole program (wait_list.hpp
+ * relies on that), so this header sees it.
  */
 #pragma once
 
-#ifdef KERNEL_HOT_CCM
+#if defined(KERNEL_HOT_CCM) && !defined(KNUTH_KERNEL_STATS)
 #define KERNEL_HOT [[gnu::section(".ccmram")]]
 #endif
