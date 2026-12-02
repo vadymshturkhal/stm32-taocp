@@ -416,7 +416,9 @@ int main() {
         std::thread isr([&] {
             for (;;) {
                 if (turn.load(std::memory_order_acquire) != 1) {          // no transfer running
-                    if (sent.load(std::memory_order_relaxed) == COUNT) return;
+                    // Done only when every buffer is sent and completed: main counts the last
+                    // one as sent before it raises turn, so sent alone would leave it in the device
+                    if (sent.load(std::memory_order_relaxed) == COUNT && c.red_buffers_quantity() == 0) return;
                     std::this_thread::yield();
                     continue;
                 }
