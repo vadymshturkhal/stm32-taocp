@@ -134,10 +134,21 @@ versions no longer build against today's `main.c`, so they weren't re-measured:
 **The hot path in CCM SRAM** (December 2026): the three handlers and the elevator's
 steps run from the 10 KB CCM SRAM (`KERNEL_HOT`, see
 [the kernel README](../../knuth_kernel#on-the-board-two-kernel-levels)), without flash wait states.
-This build: 229 → 153 cycles per step, the longest 659 → 384. Elevator-Primes, trace
-off: 224 → 149, the longest 693 → 379; trace on, level 14's `busy_cycles` 297 541 →
-247 151 (the two copies of the `trace` template that GCC can't place in CCM stay in
-flash).
+Flash → CCM, 66 users, every run with 544 steps and the same checksum:
+
+| | This build | Elevator-Primes, trace off | Elevator-Primes, trace on |
+|---|---:|---:|---:|
+| Cycles per step | 229 → **153** (−33 %) | 224 → **149** (−34 %) | 546 → **454** (−17 %) |
+| Longest step (cycles) | 659 → 384 | 693 → 379 | 1 280 → 1 157 |
+| Lateness max / average | 5 µs / 0.28 µs → **3 µs / 0.15 µs** | 5 µs / 0.26 µs → **4 µs / 0.16 µs** | 7 µs / 327 ns → **5 µs / 184 ns** |
+| CPU awake (of 10.36 s) | 1.32 → 1.10 ms | 1.24 → 1.03 ms | 8.79 → 8.18 ms |
+| Wake-ups | 473 | 473 | 1 257 |
+
+- **Trace on** sends 392 lines over LPUART1 DMA, with the output byte-identical to the
+  PC's and 0 records dropped. Its gain is smaller because part of its path stays in
+  flash: the two copies of the `trace` template that GCC can't place in CCM (on a
+  function template, LTO drops a section attribute, and without LTO it's an error), and `format_trace` on level 15,
+  unchanged at 1 388 cycles per line, which shows that only the moved code got faster.
 
 ### The trace's formatter
 

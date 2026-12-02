@@ -15,7 +15,8 @@ vector, alarm on `CCR1`), and level 15 in PendSV (alarm on `CCR2`), which runs t
 trace drain. See [SCHEME.md](../../../../knuth_kernel/port/stm32g4/SCHEME.md).
 Since December 2026 the hot path (the three handlers and the steps) runs from the
 CCM SRAM (`KERNEL_HOT`): in Elevator-Primes, trace off, 149 cycles per step instead
-of 224, the longest 379, lateness 4 µs / 0.16 µs.
+of 224, the longest 379, lateness 4 µs / 0.16 µs; trace on, 454 instead of 546, the
+longest 1 157, lateness 5 µs / 184 ns instead of 7 µs / 327 ns.
 The measurements below are from the one-PendSV-kernel version. With the two levels
 the steps, checksum, wakes and lateness are the same (bare build: 5 µs maximum,
 0.28 µs average). That needs the alarm path to take its level as a template

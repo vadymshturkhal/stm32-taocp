@@ -123,6 +123,8 @@ I planned to go through TAOCP in Python, until I saw that Knuth writes his progr
   as with the earlier single PendSV level (the alarm path takes its level as a template argument).
   With the hot path (the handlers and the steps) in the 10 KB CCM SRAM, out of flash: 153 cycles per step instead of 229 (−33 %),
   lateness max 3 µs instead of 5 (−40 %), average 0.15 µs instead of 0.28 (−46 %).
+  With the trace on (Elevator-Primes, 392 lines over UART DMA): 454 cycles per step instead of 546 (−17 %),
+  lateness max 5 µs instead of 7 (−29 %), average 184 ns instead of 327 (−44 %).
 - [Pi ↔ MCU protocol](pi_mcu_protocol) *(in progress: steps 1–3 of 9)*: a Raspberry Pi ↔ STM32 serial link built from TAOCP ideas:
   a lock-free circular queue (§2.2.2) between the UART interrupt and the main loop, CRC-framed lines,
   and a [circle of buffers](knuth_kernel#circleofbuffers-circle_of_buffershpp) (§1.4.4) for DMA transmit, one whole line per transfer.
