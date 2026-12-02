@@ -121,17 +121,25 @@ I planned to go through TAOCP in Python, until I saw that Knuth writes his progr
   On the STM32G431 it runs at two NVIC priority levels, each with its own WAIT list (14 in a spare interrupt vector, 15 in PendSV),
   woken by TIM2's compares at each deadline ([board app](elevator/cpp_embedded_kernel/board)): max lateness 5 µs, average 0.28 µs,
   as with the earlier single PendSV level (the alarm path takes its level as a template argument).
-  With the hot path (the handlers and the steps) moved from flash to the 10 KB CCM SRAM (the bare build; the trace rows are
-  Elevator-Primes sending 392 lines over UART DMA):
-
+  With the hot path (the handlers and the steps) moved from flash to the 10 KB CCM SRAM
+  (the bare build; the trace rows are Elevator sending 392 lines over UART DMA):
   | Hot path | Flash | CCM SRAM | CCM |
   |---|---|---|---|
   | Cycles per step | 229 | **153** | −76 (−33%) |
   | Lateness max | 5 µs | **3 µs** | −2 µs (−40%) |
   | Lateness average | 0.28 µs | **0.15 µs** | −0.13 µs (−46%) |
-  | Cycles per step, trace on | 546 | **454** | −92 (−17%) |
+  | Cycles per step, trace on | 546 | **281** | −265 (−49%) |
   | Lateness max, trace on | 7 µs | **5 µs** | −2 µs (−29%) |
-  | Lateness average, trace on | 327 ns | **184 ns** | −143 ns (−44%) |
+  | Lateness average, trace on | 327 ns | **188 ns** | −139 ns (−43%) |
+
+  With the flash prefetch on (`PRFTEN`, Elevator-Primes), which speeds up only the code left in flash
+  (level 15's `format_trace` and HAL's UART/DMA handlers), trace on, the same build:
+  | Trace on | Prefetch off | Prefetch on | Prefetch |
+  |---|---|---|---|
+  | Time awake | 7 578 µs | **6 983 µs** | −595 µs (−8%) |
+  | Formatting a line (level 15), average | 1 391 cycles | **1 305 cycles** | −86 (−6%) |
+  | Formatting a line (level 15), max | 1 887 cycles | **1 792 cycles** | −95 (−5%) |
+  | Level 14's `busy_cycles` | 153 524 | 153 524 | 0: it runs from CCM |
 
 - [Pi ↔ MCU protocol](pi_mcu_protocol) *(in progress: steps 1–3 of 9)*: a Raspberry Pi ↔ STM32 serial link built from TAOCP ideas:
   a lock-free circular queue (§2.2.2) between the UART interrupt and the main loop, CRC-framed lines,
@@ -160,7 +168,7 @@ I planned to go through TAOCP in Python, until I saw that Knuth writes his progr
 
 *Claude (Opus 5.5) assistance:*
 - *Drafted all READMEs, SCHEME files and tests;*
-- *Ran the board tests and measurements (DWT, GDB, `setup.sh`) and reviewed the code.*
+- *Ran the board tests and measurements (DWT, GDB, `setup.sh`) and reviewed the code. Worth noting that I re-measure every result.*
 - *Suggested, wrote and then proved that to_chars is faster than snprintf in trace.*
 - *After I asked to look at the `format_trace` assembly, found that libstdc++'s `to_chars` copies its 201-byte digit table onto the stack with `memcpy` for every number of 10 or more; with the digits written by hand the trace formats 2.6 times faster (3 740 → 1 430 cycles a line), with no table on the stack (the frame 280 → 56 bytes) and 624 bytes less flash;*
 - *Suggested to use template for kernel levels, for splitting compile/runtime code, then proved that templates provided some hints to compiler for optimizing kernel levels API usage: average lateness 0.77µs → 0.28 µs, at the cost of +288 bytes of flash.*
@@ -174,3 +182,4 @@ I planned to go through TAOCP in Python, until I saw that Knuth writes his progr
 - *Told that adding a `Trace Node` to a priority level 15 would break the "A program changes only its own nodes" rule, as it requires between priority levels interaction, e.g. from level 14 to level 15. I provided kernel.wake machinery which solves the interpriority calling without breaking any rule.*
 - *Suggested to use gState only for handling DMA and UART errors in UART_TX_OnError, I decided to handle these errors separately.*
 - *Measured that KNUTH_KERNEL_STATS with KERNEL_HOT_CCM consumes almost all 10 KB of CCM RAM.*
+- *Found, after the hot path moved to CCM and prefetch still sped up the trace, two copies of the `trace<>` template that GCC had left in flash (the 0- and 1-number ones, reached from every step through veneers): GCC doesn't place template code by section (with LTO it drops the attribute silently, without LTO it's a "section type conflict"): a template's code is compiled in every file that uses it, each copy in its own COMDAT section, and the linker keeps one, so the linker decides where it goes, not the attribute. Split `trace` into an always-inline template that only packs the numbers and one ordinary `trace_record` in CCM, keeping the compile-time format check: those two copies had cost ~240 cycles per trace call, and level 14 with the trace went 454 → 281 cycles per step (−38%), with the same output byte for byte. That was Claude's own word about Two Traces case and, as always, I measured the result.*

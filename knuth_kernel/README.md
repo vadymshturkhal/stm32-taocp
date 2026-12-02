@@ -17,7 +17,7 @@ work. TIM2's two **compare channels** wake them at each deadline
 average 0.28 µs, as with one level: the alarm path takes the level as a template
 argument, so the level table folds into constants (read at run time it cost 0.77 µs).
 With the hot path in CCM SRAM (below) a step takes 153 cycles instead of 229, and the
-lateness is 3 µs at most, 0.15 µs on average; with the trace on, 454 cycles instead of
+lateness is 3 µs at most, 0.15 µs on average; with the trace on, 281 cycles instead of
 546 and 5 µs instead of 7.
 Next: a second program beside it, and UART interrupts as events (see
 [Roadmap](#roadmap)).
@@ -376,12 +376,14 @@ steps, the checksum and 473 wakes in every run:
   elevator's steps run from the 10 KB CCM SRAM at `0x10000000`, on the core's I-bus,
   with no flash wait states and no dependence on where the code lands in flash.
   Steps: 229 → 153 cycles on average, the longest 659 → 384. With the trace on
-  (Elevator-Primes, 392 lines over UART DMA): 546 → 454 cycles, the longest
-  1 280 → 1 157, lateness 7 µs / 327 ns → 5 µs / 184 ns, CPU awake 8.79 → 8.18 ms.
-  The gain is smaller there because the trace's formatter and two copies of the
-  `trace` template stay in flash (GCC can't place a function template by section).
-  It takes 6.7 KB of the CCM (7.0 KB with the trace); the linker script loads it from
-  flash and `main()` copies it first. Stats
+  (Elevator-Primes, 392 lines over UART DMA): 546 → 281 cycles, the longest
+  1 280 → 635, lateness 7 µs / 327 ns → 5 µs / 188 ns, CPU awake 8.79 → 7.58 ms.
+  The trace's record path is one ordinary function, `trace_record`, marked
+  `KERNEL_HOT`; the `trace` template only packs the numbers and is always inlined,
+  because GCC can't place a function template by section. While two copies of the
+  template still ran from flash, the trace-on steps took 454 cycles: about 240 cycles
+  more per `trace()` call. It takes 6.7 KB of the CCM (7.4 KB with the trace); the
+  linker script loads it from flash and `main()` copies it first. Stats
   builds (`KNUTH_KERNEL_STATS`) stay in flash: they count, and the counts don't
   depend on where the code runs.
 

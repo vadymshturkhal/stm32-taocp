@@ -1,6 +1,28 @@
 #ifdef TRACE
 #include "trace.hpp"
 
+KERNEL_HOT void trace_record(const ElevatorSimulation& sim, const char* step, const char* text,
+                             const std::uint32_t (&numbers)[4]) noexcept
+{
+    if (TraceRecord* r = trace_circle.assign())
+    {
+        const Elevator& e = sim.elevator;
+        *r = {sim.TIME, step, text,
+            {numbers[0], numbers[1], numbers[2], numbers[3]},
+            e.STATE > 0 ? "U" : e.STATE < 0 ? "D" : "N",
+            static_cast<std::uint8_t>(e.FLOOR),
+            static_cast<std::uint8_t>(e.D1),
+            static_cast<std::uint8_t>(e.D2),
+            static_cast<std::uint8_t>(e.D3)};
+        trace_circle.release();
+        trace_wake();
+    }
+    else
+    {
+        ++trace_dropped;
+    }
+}
+
 /*
  * The line, formatted by hand: no format string parsed for its types at run time, no
  * locale, no printf engine linked. The digits are written here, not with std::to_chars:

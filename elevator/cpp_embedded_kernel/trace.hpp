@@ -69,32 +69,32 @@ inline std::uint32_t trace_dropped = 0;
 
 void trace_wake() noexcept;   // board: wakes the drain on level 15; PC: nothing (main drains)
 
-/* type_identity_t: Args come from the numbers alone;
+/*
+ * Writes one record into trace_circle and wakes the drain: the part of trace() that runs
+ * in a step. An ordinary function, not a template, so a port can place it with the steps
+ * (KERNEL_HOT: CCM SRAM on the stm32g4). GCC doesn't place a function template by
+ * section: a template's code is compiled in every file that uses it, each copy in its
+ * own COMDAT section, and the linker keeps one of them. So the linker, not the
+ * attribute, decides where it goes: LTO drops the attribute without a warning, and
+ * without LTO GCC stops with "section type conflict". The unused numbers are 0.
+ */
+KERNEL_HOT void trace_record(const ElevatorSimulation& sim, const char* step, const char* text,
+                             const std::uint32_t (&numbers)[4]) noexcept;
+
+/* 
+ * type_identity_t: Args come from the numbers alone;
  * then the literal converts to the TraceFormat of that many "{}",
- * which is where the consteval check runs
+ * which is where the consteval check runs. What's left is packing the numbers:
+ * always inlined, so no copy of it stays outside the step that calls it.
  */
 template <typename... Args>
     requires TraceNumbers<Args...>
-void trace(const ElevatorSimulation& sim, const char* step,
-           std::type_identity_t<TraceFormat<sizeof...(Args)>> fmt, Args... args) noexcept
+[[gnu::always_inline]] inline void trace(const ElevatorSimulation& sim, const char* step,
+                                         std::type_identity_t<TraceFormat<sizeof...(Args)>> fmt,
+                                         Args... args) noexcept
 {
-    if (TraceRecord* r = trace_circle.assign())
-    {
-        const Elevator& e = sim.elevator;
-        *r = {sim.TIME, step, fmt.text,
-            {static_cast<std::uint32_t>(args)...},
-            e.STATE > 0 ? "U" : e.STATE < 0 ? "D" : "N",
-            static_cast<std::uint8_t>(e.FLOOR),
-            static_cast<std::uint8_t>(e.D1),
-            static_cast<std::uint8_t>(e.D2),
-            static_cast<std::uint8_t>(e.D3)};
-        trace_circle.release();
-        trace_wake();
-    }
-    else
-    {
-        ++trace_dropped;
-    }
+    const std::uint32_t numbers[4] = {static_cast<std::uint32_t>(args)...};
+    trace_record(sim, step, fmt.text, numbers);
 }
 #else
 // The same signature, so the formats are checked without TRACE too
