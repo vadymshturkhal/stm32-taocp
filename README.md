@@ -121,6 +121,8 @@ I planned to go through TAOCP in Python, until I saw that Knuth writes his progr
   On the STM32G431 it runs at two NVIC priority levels, each with its own WAIT list (14 in a spare interrupt vector, 15 in PendSV),
   woken by TIM2's compares at each deadline ([board app](elevator/cpp_embedded_kernel/board)): max lateness 5 µs, average 0.28 µs,
   as with the earlier single PendSV level (the alarm path takes its level as a template argument).
+  With the hot path (the handlers and the steps) in the 10 KB CCM SRAM, out of flash: 153 cycles per step instead of 229 (−33 %),
+  lateness max 3 µs instead of 5 (−40 %), average 0.15 µs instead of 0.28 (−46 %).
 - [Pi ↔ MCU protocol](pi_mcu_protocol) *(in progress: steps 1–3 of 9)*: a Raspberry Pi ↔ STM32 serial link built from TAOCP ideas:
   a lock-free circular queue (§2.2.2) between the UART interrupt and the main loop, CRC-framed lines,
   and a [circle of buffers](knuth_kernel#circleofbuffers-circle_of_buffershpp) (§1.4.4) for DMA transmit, one whole line per transfer.
@@ -160,3 +162,5 @@ I planned to go through TAOCP in Python, until I saw that Knuth writes his progr
 - *Suggested templates and constexprs in Kernel.*
 - *Wrote the CI job.*
 - *Told that adding a `Trace Node` to a priority level 15 would break the "A program changes only its own nodes" rule, as it requires between priority levels interaction, e.g. from level 14 to level 15. I provided kernel.wake machinery which solves the interpriority calling without breaking any rule.*
+- *Suggested to use gState only for handling DMA and UART errors in UART_TX_OnError, I decided to handle these errors separately.*
+- *Measured that KNUTH_KERNEL_STATS with KERNEL_HOT_CCM consumes almost all 10 KB of CCM RAM.*

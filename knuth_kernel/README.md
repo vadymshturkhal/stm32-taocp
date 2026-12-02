@@ -16,6 +16,8 @@ work. TIM2's two **compare channels** wake them at each deadline
 ([elevator/cpp_embedded_kernel/board](../elevator/cpp_embedded_kernel/board)), on
 average 0.28 µs, as with one level: the alarm path takes the level as a template
 argument, so the level table folds into constants (read at run time it cost 0.77 µs).
+With the hot path in CCM SRAM (below) a step takes 153 cycles instead of 229, and the
+lateness is 3 µs at most, 0.15 µs on average.
 Next: a second program beside it, and UART interrupts as events (see
 [Roadmap](#roadmap)).
 
@@ -362,11 +364,20 @@ steps, the checksum and 473 wakes in every run:
 | One level (before) | 5 µs / 0.28 µs | 1.33 ms | ~8 instructions |
 | Two levels, table at run time | 5 µs / 0.77 µs | 1.61 ms | 51 |
 | Two levels, templates | 5 µs / 0.28 µs | 1.32 ms | 23 |
+| Two levels, templates, hot path in CCM SRAM | **3 µs / 0.15 µs** | **1.10 ms** | 23 |
 
 - **The price:** +288 bytes of flash in the bare build, +232 in Elevator-Primes,
   because each level now has its own copy of the drain loop, inlined into its
   handler.
 - **The stack is unchanged:** 392 of 896 bytes in the static estimate.
+- **The hot path in CCM SRAM** (`KERNEL_HOT`,
+  [kernel_hot.hpp](port/stm32g4/kernel_hot.hpp)): the three handlers and the
+  elevator's steps run from the 10 KB CCM SRAM at `0x10000000`, on the core's I-bus,
+  with no flash wait states and no dependence on where the code lands in flash.
+  Steps: 229 → 153 cycles on average, the longest 659 → 384. It takes 6.7 KB of the
+  CCM; the linker script loads it from flash and `main()` copies it first. Stats
+  builds (`KNUTH_KERNEL_STATS`) stay in flash: they count, and the counts don't
+  depend on where the code runs.
 
 ## Language and tools
 
@@ -385,7 +396,7 @@ function is `noexcept`.
 | `circle_of_buffers.hpp`  | `CircleOfBuffers<T, N>`: Knuth's circle of buffers between a program and a device |
 | `port/stm32g4/kernel_levels.hpp` | `kernel_priorities`, the levels' NVIC priorities {14, 15}: the one place they are written. `kernel.hpp` takes them from here when it is on the include path (the board builds), else the same two values (the PC builds); `level_config` refers to them |
 | `port/stm32g4/kernel_port_priorities.hpp` | the kernel levels: `level_config` (priority, IRQ and TIM2 channel per level, checked by `static_assert`), `kernel` (the one `Kernel`), `levels` (`KernelStats` and config per level), `level_14` (the elevator, CORDIC's vector) and `level_15` (PendSV), `ring(level)` and the compile-time `level_at<P>()`, `ring_at<P>()` |
-| `port/stm32g4/kernel_port.{hpp,cpp}` | the STM32G4 port, CMSIS only: TIM2 as the 1 µs clock (`now()`), `run_level<P>()` (run every due node of level `P`, its `KernelStats`), `arm<P>()` (the level's TIM2 compare at its next deadline, with the race re-check): templates on the level's priority, so the table folds into constants, `CORDIC_IRQHandler` and `kernel_PendSV_Handler()` (levels 14 and 15), `TIM2_IRQHandler` (rings the level whose compare matched), `kernel_port_start()` (`main`'s kick), `kernel_port_sleep()` (the masked `__WFI` run from SRAM, returns the µs slept: with `DBG_SLEEP` set the G431 can skip the first instruction fetched from flash after the wake, ES0431 §2.2.7). With the HAL (`USE_HAL_DRIVER`) also `HAL_Tick_From_TIM2()`: `HAL_GetTick` from TIM2, SysTick off |
+| `port/stm32g4/kernel_port.{hpp,cpp}` | the STM32G4 port, CMSIS only: TIM2 as the 1 µs clock (`now()`), `run_level<P>()` (run every due node of level `P`, its `KernelStats`), `arm<P>()` (the level's TIM2 compare at its next deadline, with the race re-check): templates on the level's priority, so the table folds into constants, `CORDIC_IRQHandler` and `PendSV_Handler` (levels 14 and 15), `TIM2_IRQHandler` (rings the level whose compare matched), `kernel_port_start()` (`main`'s kick), `kernel_port_sleep()` (the masked `__WFI` run from SRAM, returns the µs slept: with `DBG_SLEEP` set the G431 can skip the first instruction fetched from flash after the wake, ES0431 §2.2.7). With the HAL (`USE_HAL_DRIVER`) also `HAL_Tick_From_TIM2()`: `HAL_GetTick` from TIM2, SysTick off |
 | `tests/test_wait_list.cpp` | the tests of the WAIT list                       |
 | `tests/test_kernel.cpp`  | the tests of the kernel, with small programs       |
 | `tests/test_storage_pool.cpp` | the tests of the storage pool                 |

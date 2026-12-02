@@ -124,10 +124,20 @@ versions no longer build against today's `main.c`, so they weren't re-measured:
 | Elevator-Primes, one level (above) | 6 µs / 286 ns | 1.31 ms |
 | Elevator-Primes, two levels, table at run time | 6 µs / 1.17 µs | 1.78 ms |
 | Elevator-Primes, two levels, templates | 5 µs / 0.28 µs | 1.37 ms |
-| Elevator-Primes, two levels, templates, `-flto` on the C too (now) | **5 µs / 0.27 µs** | **1.28 ms** |
+| Elevator-Primes, two levels, templates, `-flto` on the C too | 5 µs / 0.27 µs | 1.28 ms |
+| Elevator-Primes, the same, hot path in CCM SRAM (now) | **4 µs / 0.16 µs** | **1.03 ms** |
 | This build, one level | 5 µs / 0.28 µs | 1.33 ms |
 | This build, two levels, table at run time | 5 µs / 0.77 µs | 1.61 ms |
 | This build, two levels, templates | 5 µs / 0.28 µs | 1.32 ms |
+| This build, two levels, templates, hot path in CCM SRAM (now) | **3 µs / 0.15 µs** | **1.10 ms** |
+
+**The hot path in CCM SRAM** (December 2026): the three handlers and the elevator's
+steps run from the 10 KB CCM SRAM (`KERNEL_HOT`, see
+[the kernel README](../../knuth_kernel#on-the-board-two-kernel-levels)), without flash wait states.
+This build: 229 → 153 cycles per step, the longest 659 → 384. Elevator-Primes, trace
+off: 224 → 149, the longest 693 → 379; trace on, level 14's `busy_cycles` 297 541 →
+247 151 (the two copies of the `trace` template that GCC can't place in CCM stay in
+flash).
 
 ### The trace's formatter
 

@@ -11,8 +11,11 @@ steps, the same checksum of TIME.
 
 **Since stage 2 (November 2026)** the port runs the kernel at two NVIC levels, each
 with its own `Kernel`: the elevator on level 14 (`CORDIC_IRQHandler`, CORDIC's spare
-vector, alarm on `CCR1`), and level 15 in PendSV (alarm on `CCR2`), empty until the
-trace drain moves there. See [SCHEME.md](../../../../knuth_kernel/port/stm32g4/SCHEME.md).
+vector, alarm on `CCR1`), and level 15 in PendSV (alarm on `CCR2`), which runs the
+trace drain. See [SCHEME.md](../../../../knuth_kernel/port/stm32g4/SCHEME.md).
+Since December 2026 the hot path (the three handlers and the steps) runs from the
+CCM SRAM (`KERNEL_HOT`): in Elevator-Primes, trace off, 149 cycles per step instead
+of 224, the longest 379, lateness 4 µs / 0.16 µs.
 The measurements below are from the one-PendSV-kernel version. With the two levels
 the steps, checksum, wakes and lateness are the same (bare build: 5 µs maximum,
 0.28 µs average). That needs the alarm path to take its level as a template
