@@ -119,7 +119,10 @@ static void add_wrap(uint32_t& ms, uint32_t& rem) noexcept
 }
 
 /*
- * 36 cycles; the 64-bit division took 133 (measured)
+ * 36 cycles; the 64-bit division took 133 (measured).
+ *
+ * NOTE: maybe it worth to use RAII (Resource Acquisition is Initialization)
+ * with inlined IrqGuard class.
  */
 static uint32_t tim2_ms() noexcept
 {
