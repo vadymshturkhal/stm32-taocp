@@ -185,19 +185,25 @@ public:
         if constexpr (WAIT_LIST_STATS) ++length_;
     }
 
-    /* Push node on the wake stack from any priority. */
+    /* 
+     * Push node on the wake stack from any priority in order:
+     * 1. Assign top to node's next_woken;
+     * 2. Replace top with node.
+     * 
+     * Merges two or more wakes if node is already on the wake stack.
+     */
     bool wake(WakeNode& node) noexcept 
     {
-        /* 
-         * Set is_woken to true and return its old value. 
-         * If old value is true the node is already on the stack and this wake merges.
-         */
+        /* Set is_woken to true and return its old value. */
         if (node.is_woken.exchange(true, std::memory_order_acquire)) return false;
         
         WakeNode* top = woken_.load(std::memory_order_relaxed);
         do 
         {
+            // 1.
             node.next_woken.store(top, std::memory_order_relaxed);
+
+            // 2.
         } while (!woken_.compare_exchange_weak(top, &node, std::memory_order_release,
                                                std::memory_order_relaxed));
         return true;
