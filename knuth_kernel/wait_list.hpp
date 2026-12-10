@@ -153,31 +153,32 @@ public:
         return static_cast<std::int32_t>(a - b) < 0;
     }
 
-    void hold(WaitNode& node, std::uint32_t now, std::uint32_t delay) noexcept 
+    /*
+     * Schedule node to run at deadline, an absolute time. 
+     * One already past (wrap-safe, is_less) sorts in ahead of the nodes due later: it is due at once.
+     */
+    void hold_until(WaitNode& node, std::uint32_t deadline) noexcept
     {
         assert(!node.is_on_avail() && "hold: the node is free (on a pool's AVAIL)");
         assert(node.NEXTINST != nullptr && "hold: a node with no step would never run");
         if (node.is_on_avail()) { ++refused_; return; }   // release builds: refuse, and count it
 
-        // Schedule node to run delay units from now
-        node.NEXTTIME = now + delay;
-        
+        node.NEXTTIME = deadline;
+
         unlink_node(node);
         sortin(node);
     }
 
-    /* Use node's DELAY.*/
-    void hold(WaitNode& node, std::uint32_t now) noexcept 
+    /* Schedule node to run delay units from now */
+    void hold(WaitNode& node, std::uint32_t now, std::uint32_t delay) noexcept
     {
-        assert(!node.is_on_avail() && "hold: the node is free (on a pool's AVAIL)");
-        assert(node.NEXTINST != nullptr && "hold: a node with no step would never run");
-        if (node.is_on_avail()) { ++refused_; return; }   // release builds: refuse, and count it
+        hold_until(node, now + delay);
+    }
 
-        // Schedule node to run delay units from now
-        node.NEXTTIME = now + node.DELAY;
-        
-        unlink_node(node);
-        sortin(node);
+    /* Use node's DELAY.*/
+    void hold(WaitNode& node, std::uint32_t now) noexcept
+    {
+        hold_until(node, now + node.DELAY);
     }
 
     void holdc(WaitNode& node, std::uint32_t now, std::uint32_t delay, NextInst next_inst) noexcept 
@@ -287,7 +288,7 @@ public:
 
             if (op.is_wake()) immed(*n, now);
             else if (op.is_cancel()) delete_node(*n);
-            else hold(*n, now, op.deadline() - now);    // modular: NEXTTIME = the deadline
+            else hold_until(*n, op.deadline());
             n = next;
         }
     }
