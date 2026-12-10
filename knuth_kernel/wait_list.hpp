@@ -82,6 +82,47 @@ private:
     WaitList* list_ = nullptr;
 };
 
+/*
+ * An operation another priority posts on a WakeNode: wake (run now), hold until a
+ * deadline, or cancel. The node's level applies it to its own list (apply_operations).
+ * One word, so a post is one store: two codes, WAKE and CANCEL; any other value is a
+ * hold's deadline. Built only by the named constructors: a hold without a deadline, or
+ * a wake with one, can't be written.
+ */
+class Operation
+{
+public:
+    static constexpr Operation wake() noexcept { return Operation{WAKE}; }
+    static constexpr Operation cancel() noexcept { return Operation{CANCEL}; }
+
+    /* deadline: an absolute time. One equal to a code is moved 1 or 2 units earlier */
+    static constexpr Operation hold(std::uint32_t deadline) noexcept
+    {
+        return Operation{deadline < CANCEL ? deadline : CANCEL - 1u};
+    }
+
+    [[nodiscard]] constexpr bool is_wake() const noexcept { return word_ == WAKE; }
+    [[nodiscard]] constexpr bool is_cancel() const noexcept { return word_ == CANCEL; }
+    [[nodiscard]] constexpr bool is_hold() const noexcept { return word_ < CANCEL; }
+
+    [[nodiscard]] constexpr std::uint32_t deadline() const noexcept
+    {
+        assert(is_hold() && "deadline: the operation isn't a hold");
+        return word_;
+    }
+
+private:
+    friend class WaitList;   // stores and reads the word
+    friend class WakeNode;   // its first word
+
+    static constexpr std::uint32_t WAKE = 0xFFFF'FFFFu;
+    static constexpr std::uint32_t CANCEL = 0xFFFF'FFFEu;
+
+    constexpr explicit Operation(std::uint32_t word) noexcept : word_(word) {}
+    std::uint32_t word_;
+};
+
+/* A node other priorities can post operations to (Kernel::add_operation<P>) */
 class WakeNode : public WaitNode
 {
 public:
@@ -89,16 +130,18 @@ public:
 
 private:
     friend class WaitList;
-    std::atomic<WakeNode*> next_woken{nullptr};  // the next node on the level's wake stack
-    std::atomic<bool> is_woken{false};           // on the stack, or taken and not yet in the list
+    std::atomic<WakeNode*> next_posted{nullptr};            // the next node on the level's stack
+    std::atomic<bool> is_posted{false};                      // on the stack, or taken and its operation not yet read
+    std::atomic<std::uint32_t> operation{Operation::WAKE};   // the last one posted: the level applies only that one
 };
 
-/* 
- * Wake and take_woken need lock-free atomics: LDREX/STREX (Cortex-M3 and up).
- * On an M0/M0+ the build stops here.
+/*
+ * add_operation and apply_operations need lock-free atomics: LDREX/STREX (Cortex-M3
+ * and up). On an M0/M0+ the build stops here.
  */
-static_assert(std::atomic<WakeNode*>::is_always_lock_free && std::atomic<bool>::is_always_lock_free,
-              "wake needs LDREX/STREX");
+static_assert(std::atomic<WakeNode*>::is_always_lock_free && std::atomic<bool>::is_always_lock_free
+              && std::atomic<std::uint32_t>::is_always_lock_free,
+              "add_operation needs LDREX/STREX");
 
 class WaitList 
 {
@@ -185,48 +228,71 @@ public:
         if constexpr (WAIT_LIST_STATS) ++length_;
     }
 
-    /* 
-     * Push node on the wake stack from any priority in order:
-     * 1. Assign top to node's next_woken;
-     * 2. Replace top with node.
-     * 
-     * Merges two or more wakes if node is already on the wake stack.
+    /*
+     * The operation stack follows Linux's llist, as irq_work uses it: add_operation is
+     * llist_add (a CAS push), apply_operations is llist_del_all (one exchange takes the
+     * whole stack, so no ABA), and is_posted is irq_work's PENDING flag. See
+     * port/stm32g4/SCHEME_EVENTS.md.
+     *
+     * From any priority: post op on node, applied at the level's next apply_operations.
+     * The poster never touches the list (rule 1). In order:
+     * 1. Store op, then raise is_posted. A post that merges only stores its word, so the
+     *    exchange must publish it: acq_rel
+     * 2. Assign top to node's next_posted;
+     * 3. Replace top with node.
+     *
+     * true: node was pushed. false: it was already on the stack, and op replaced the
+     * operation it carries (the last one posted before the take wins).
      */
-    bool wake(WakeNode& node) noexcept 
+    bool add_operation(WakeNode& node, Operation op) noexcept
     {
-        /* Set is_woken to true and return its old value. */
-        if (node.is_woken.exchange(true, std::memory_order_acquire)) return false;
-        
-        WakeNode* top = woken_.load(std::memory_order_relaxed);
-        do 
-        {
-            // 1.
-            node.next_woken.store(top, std::memory_order_relaxed);
+        // 1.
+        node.operation.store(op.word_, std::memory_order_relaxed);
+        if (node.is_posted.exchange(true, std::memory_order_acq_rel)) return false;
 
+        WakeNode* top = posted_.load(std::memory_order_relaxed);
+        do
+        {
             // 2.
-        } while (!woken_.compare_exchange_weak(top, &node, std::memory_order_release,
-                                               std::memory_order_relaxed));
+            node.next_posted.store(top, std::memory_order_relaxed);
+
+            // 3.
+        } while (!posted_.compare_exchange_weak(top, &node, std::memory_order_release,
+                                                std::memory_order_relaxed));
         return true;
     }
 
-    /* 
-     * According to rule 1 every woken node goes first to its respective list.
-     * Adds the whole woken stack to the list.
+    /*
+     * The level's handler only (rule 1): takes the whole stack and applies each node's
+     * last operation. A wake goes first in the list (due now, in post order), a hold is
+     * sorted in at its deadline (one already past is due at once), a cancel takes the
+     * node out (a node in no list stays as it is).
+     * A post between the clear and the read below may be applied now and again at the
+     * next take: each operation is safe to repeat, and a wake may run the node once more.
      */
-    void take_woken(std::uint32_t now) noexcept 
+    void apply_operations(std::uint32_t now) noexcept
     {
-        if (!has_woken()) return;
-        WakeNode* n = woken_.exchange(nullptr, std::memory_order_acquire);
-        while (n) 
+        if (!has_operations()) return;
+        WakeNode* n = posted_.exchange(nullptr, std::memory_order_acquire);
+        while (n)
         {
-            WakeNode* const next = n->next_woken.load(std::memory_order_relaxed);  // before is_woken clears
-            n->is_woken.store(false, std::memory_order_release);  // from here a waker may push n again
-            immed(*n, now);
+            WakeNode* const next = n->next_posted.load(std::memory_order_relaxed);  // before the clear: from it, a poster may push n again
+
+            /*
+             * An exchange, not a store: it reads the last poster's exchange, so an
+             * operation that merged before it is seen below.
+             */
+            n->is_posted.exchange(false, std::memory_order_acq_rel);
+            const Operation op{n->operation.load(std::memory_order_relaxed)};
+
+            if (op.is_wake()) immed(*n, now);
+            else if (op.is_cancel()) delete_node(*n);
+            else hold(*n, now, op.deadline() - now);    // modular: NEXTTIME = the deadline
             n = next;
         }
     }
 
-    [[nodiscard]] bool has_woken() const noexcept { return woken_.load(std::memory_order_relaxed) != nullptr; }
+    [[nodiscard]] bool has_operations() const noexcept { return posted_.load(std::memory_order_relaxed) != nullptr; }
 
     [[nodiscard]] bool is_node_ready(std::uint32_t now) const noexcept 
     {
@@ -284,7 +350,7 @@ public:
 
 private:
     WaitNode head;
-    std::atomic<WakeNode*> woken_{nullptr};  // the wake stack: pushed from any priority, taken by the level
+    std::atomic<WakeNode*> posted_{nullptr};  // the operation stack: pushed from any priority, taken by the level
     std::uint32_t refused_ = 0;     // see refused()
     std::uint32_t length_ = 0;      // nodes in the list (counted with KNUTH_KERNEL_STATS)
     WaitListStats stats_{};
