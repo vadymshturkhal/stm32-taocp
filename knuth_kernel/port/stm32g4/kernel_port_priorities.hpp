@@ -165,12 +165,45 @@ inline void ring_at() noexcept
     }
 }
 
-/* Wakes node on level P from any priority: push, then ring (see WAKE_STACK.md). */
+/*
+ * Level P's alarm will run the level by deadline: its compare is ahead of now and not
+ * after deadline. A parked alarm (a wrap away: arm() with the list empty) or one
+ * already passed is not.
+ */
+template <std::uint8_t P>
+inline bool alarm_by(std::uint32_t deadline) noexcept
+{
+    constexpr const LevelConfig& config = level_config[level_index(P)];
+    const std::uint32_t compare = config.channel == 0 ? TIM2->CCR1 : TIM2->CCR2;
+    const std::uint32_t t = now();
+    return WaitList::is_less(t, compare) && !WaitList::is_less(deadline, compare);
+}
+
+/*
+ * From any priority: post op on node, a node of level P, then ring P if op needs a
+ * run sooner than P will run anyway (see SCHEME_EVENTS.md):
+ *   wake:   always rings;
+ *   hold:   rings only when P's alarm won't run the level by the deadline, so moving
+ *           a timeout to a later deadline costs no run;
+ *   cancel: never rings: if the node's deadline comes first, the level applies the
+ *           cancel before it steps.
+ * The ring follows op, not the push: a post that merges may replace one that didn't
+ * ring (a covered hold, a cancel), so a merged wake rings too. A ring while the level
+ * is already pending costs no extra run.
+ * true: node was pushed; false: merged with an operation not yet applied.
+ */
+template <std::uint8_t P>
+inline bool kernel_add_operation(WakeNode& node, Operation op) noexcept
+{
+    const bool pushed = kernel.add_operation<P>(node, op);
+    std::atomic_signal_fence(std::memory_order_seq_cst);   // the post before the look at the alarm and the ring
+    if (op.is_wake() || (op.is_hold() && !alarm_by<P>(op.deadline()))) ring_at<P>();
+    return pushed;
+}
+
+/* kernel_add_operation<P>(node, Operation::wake()) */
 template <std::uint8_t P>
 inline bool kernel_wake(WakeNode& node) noexcept
 {
-    if (!kernel.wake<P>(node)) return false;               // merged, the winner rings
-    std::atomic_signal_fence(std::memory_order_seq_cst);   // the push before the ring
-    ring_at<P>();
-    return true;
+    return kernel_add_operation<P>(node, Operation::wake());
 }

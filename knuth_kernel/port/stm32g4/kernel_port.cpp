@@ -37,7 +37,7 @@ extern "C" void kernel_port_init(void)
 }
 
 /* main's kick, once its programs are set up: from here on, only a level's handler
- * touches that level's WAIT list (rule 1). An empty level runs once and arms nothing */
+ * touches that level's WAIT list (rule 1). An empty level runs once and parks its alarm */
 extern "C" void kernel_port_start(void)
 {
     for (const KernelLevel& level : levels) ring(level);
@@ -59,27 +59,36 @@ static void arm() noexcept
     /* Take the next time. */
     const auto t = kernel.get_next_time<P>();
 
-    /* If the list is empty: return. */
-    if (!t) {
-        return;
-    }
-
-    /* 
-     * Otherwise write the level's Compare/Capture Register 
-     * and 
-     * reset the Status Register.
+    /*
+     * The level's compare value: its next deadline, or with the list empty a whole wrap
+     * away (71.6 minutes), so the alarm is parked. Left alone, the last deadline in CCRx
+     * would still fire and run the level for nothing: +199 wakes in a trace run once the
+     * TX node held deadlines on level 15 and its list emptied after each line.
+     * Then reset the Status Register. Each level writes only its own CCRx and flag
+     * (SR is write 0 to clear), so the levels can't undo each other's writes.
      */
     static_assert(config.channel <= 1, "arm: a level's alarm is TIM2 channel 0 (CCR1) or 1 (CCR2)");
+    const uint32_t compare = t ? *t : now() - 1;
     if constexpr (config.channel == 0)
     {
-        TIM2->CCR1 = *t;
+        TIM2->CCR1 = compare;
         TIM2->SR = ~TIM_SR_CC1IF;
     }
     else    // channel 1
     {
-        TIM2->CCR2 = *t;
+        TIM2->CCR2 = compare;
         TIM2->SR = ~TIM_SR_CC2IF;
     }
+
+    /*
+     * A post after the run's last look (an interrupt between that look and here) may have
+     * found the old alarm and not rung: run again. The compare is written first, so a post
+     * after this look sees the alarm this run leaves (alarm_by).
+     */
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+    if (kernel.has_operations<P>()) ring_at<P>();
+
+    if (!t) return;   // parked
 
     /* 
      * Check if there is a deadline node.
@@ -192,7 +201,7 @@ extern "C" KERNEL_HOT void TIM2_IRQHandler(void)
 }
 
 /*
- * One run of a level: every due node and the woken nodes first, then its next alarm.
+ * One run of a level: the posted operations first, then every due node, then its next alarm.
  * Only that level's handler calls it (rule 1). A higher level can preempt it between
  * or inside steps: the levels share nothing but TIM2, whose registers they split.
  * cycles include any higher level that ran inside the step.
@@ -200,8 +209,14 @@ extern "C" KERNEL_HOT void TIM2_IRQHandler(void)
 template <std::uint8_t P>
 static void run_level() noexcept
 {
-    if (kernel.has_woken<P>()) kernel.take_woken<P>(now());
     KernelStats& stats = level_at<P>().stats;
+
+    /*
+     * Operations posted during the steps (by a step itself, or by an interrupt) are
+     * applied in this run: the loop goes round again instead of ringing for another run.
+     * One posted after the last look is caught by arm().
+     */
+    if (kernel.has_operations<P>()) kernel.apply_operations<P>(now());
 
     for (;;)
     {
