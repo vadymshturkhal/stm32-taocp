@@ -132,7 +132,7 @@ I planned to go through TAOCP in Python, until I saw that Knuth writes his progr
   | Lateness max, trace on | 7 µs | **5 µs** | −2 µs (−29%) |
   | Lateness average, trace on | 327 ns | **188 ns** | −139 ns (−43%) |
 
-  With the flash prefetch on (`PRFTEN`, Elevator-Primes), which speeds up only the code left in flash
+  With the flash prefetch on (`PRFTEN`), which speeds up only the code left in flash
   (level 15's `format_trace` and HAL's UART/DMA handlers), trace on, the same build:
   | Trace on | Prefetch off | Prefetch on | Prefetch |
   |---|---|---|---|
@@ -183,3 +183,4 @@ I planned to go through TAOCP in Python, until I saw that Knuth writes his progr
 - *Suggested to use gState only for handling DMA and UART errors in UART_TX_OnError, I decided to handle these errors separately.*
 - *Measured that KNUTH_KERNEL_STATS with KERNEL_HOT_CCM consumes almost all 10 KB of CCM RAM.*
 - *Found, after the hot path moved to CCM and prefetch still sped up the trace, two copies of the `trace<>` template that GCC had left in flash (the 0- and 1-number ones, reached from every step through veneers): GCC doesn't place template code by section (with LTO it drops the attribute silently, without LTO it's a "section type conflict"): a template's code is compiled in every file that uses it, each copy in its own COMDAT section, and the linker keeps one, so the linker decides where it goes, not the attribute. Split `trace` into an always-inline template that only packs the numbers and one ordinary `trace_record` in CCM, keeping the compile-time format check: those two copies had cost ~240 cycles per trace call, and level 14 with the trace went 454 → 281 cycles per step (−38%), with the same output byte for byte. That was Claude's own word about Two Traces case and, as always, I measured the result.*
+- *Forced to use kernel.wake system for tx's in flight side, that was not a great decision but it helps me to grasp the generalization from kernel.wake to kernel.operations.*
