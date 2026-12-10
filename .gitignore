@@ -3,6 +3,7 @@ __pycache__/
 
 TODO*
 main*
+experimental*
 !elevator/measurements/board/main.c
 !elevator/cpp_embedded_kernel/pc/main.cpp
 !elevator/cpp_embedded_kernel/board/*/main.c
@@ -31,3 +32,6 @@ knuth_kernel/tests/*
 knuth_kernel/**/*.o
 knuth_kernel/**/a.out
 knuth_primes_kernel/
+
+# CMake build folders (VS Code CMake Tools, setup.sh)
+build/

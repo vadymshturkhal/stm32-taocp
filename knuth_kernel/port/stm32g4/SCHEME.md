@@ -14,9 +14,10 @@ WAIT list, and every later `hold`, `holdc`, `immed` and `cancel` on it goes to t
 list. Only a level's handler touches that level's list (rule 1), so the levels need
 no locks; the NVIC does the preemption.
 
-An ISR or another level wakes a node with `kernel_wake<P>(node)`, the wake stack: see
-[SCHEME_EVENTS.md](SCHEME_EVENTS.md). The elevator's `trace()` on level 14 wakes the
-trace drain on level 15 this way.
+An ISR or another level posts an operation on a node (wake, hold until a deadline,
+cancel) with `kernel_add_operation<P>(node, op)`, or wakes it with `kernel_wake<P>(node)`:
+the operation stack, see [SCHEME_EVENTS.md](SCHEME_EVENTS.md). The elevator's `trace()`
+on level 14 wakes the trace drain on level 15 this way.
 
 **Measured** (the bare build, 66 users): the same 544 steps, checksum 2487227626
 and 473 wakes as with the one PendSV kernel, the same maximum lateness, 5 µs, and
@@ -64,8 +65,9 @@ in a scratch build, not in the repo).
 
   run_level<P>(), the same loop for every level P (level_at<P>()):
   ┌──────────────────────────────────────────────────────────┐
-  │ has_woken<P>()? → take_woken<P>(now()): each woken node  │
-  │   immed, first in the list (SCHEME_EVENTS.md)            │
+  │ has_operations<P>()? → apply_operations<P>(now()):       │
+  │   each posted node's wake, hold or cancel, once a run    │
+  │   (SCHEME_EVENTS.md)                                     │
   │ for (;;) {                                               │
   │   t = now()                                              │
   │   kernel.step<P>(t) ── nothing due? ── break             │
@@ -75,8 +77,11 @@ in a scratch build, not in the repo).
   │ }                                                        │
   │ kernel.refused<P>() → level.stats.refused_ops            │
   │ arm<P>():                                                │
-  │   list empty?  → return (no register is touched)         │
-  │   its CCRx = first node's NEXTTIME, clear only its CCxIF │
+  │   its CCRx = first node's NEXTTIME, or with the list     │
+  │     empty now() - 1 (parked, a wrap away);               │
+  │     clear only its CCxIF                                 │
+  │   a post since the take? → ring_at<P>(): it runs again   │
+  │   list empty? → return                                   │
   │   now ≥ NEXTTIME already? → ring_at<P>(): it runs again  │
   └──────────────────────────────────────────────────────────┘
 
@@ -111,8 +116,8 @@ Priorities: TIM2 2 (the highest of these), 3 kept for the ISRs that will wake
 nodes, then the kernel levels, 14 and 15. `level_config`'s `static_assert`s keep
 every level at 4..15, below the real interrupts, so the kernel never delays one
 (`main` masks them only around `__WFI`). Any context may ring a level (a single
-register write) or wake a node with `kernel_wake<P>`; no ISR and no other level may
-change a level's list.
+register write) or post an operation on a node with `kernel_add_operation<P>` (or
+`kernel_wake<P>`); no ISR and no other level may change a level's list.
 
 ## Edge cases
 
@@ -137,7 +142,7 @@ and rings the level: it runs again at once.
 
 **TIM2 matches during a drain.** It happens whenever a level runs for another
 reason while its `CCRx` holds a deadline still ahead: `main`'s
-`kernel_port_start()`, `arm()`'s race check, or a `kernel_wake`.
+`kernel_port_start()`, `arm()`'s race check, or a posted operation that rang.
 If the drain is still running when `CNT` reaches `CCRx`, TIM2 (priority 2) preempts
 it for a moment and rings the level again. After this run ends, the level runs once
 more, finds nothing due and arms again. One wasted pass, harmless. Once the button
@@ -149,11 +154,14 @@ level 14 returns. The levels share nothing but TIM2, and they split it: each has
 own `CCRx`, clears only its own `CCxIF` (one write, rc_w0), and neither writes
 `DIER`. Level 15's step cycles then include level 14's run.
 
-**A level's list becomes empty.** `arm()` returns without touching a register, so
-the level's `CCRx` keeps its old time. Its next match, after the 71.6 min wrap,
-rings the level once: it finds nothing and arms nothing. One wasted pass. Turning
-the alarm off would need a `DIER` write, a read-modify-write that the other level
-could preempt and undo; so both enables are set once, in `kernel_port_init()`.
+**A level's list becomes empty.** `arm()` parks the alarm: `CCRx = now() - 1`, a
+whole wrap away. Left at the old deadline, it could match soon and run the level for
+nothing (+199 wakes in a trace run, once a timeout node held deadlines on level 15).
+The parked alarm matches after 71.6 min and rings the level once: it finds nothing
+and parks again. Turning the alarm off would need a `DIER` write, a read-modify-write
+that the other level could preempt and undo; so both enables are set once, in
+`kernel_port_init()`. A hold posted while the alarm is parked always rings
+(`alarm_by<P>` sees no alarm ahead).
 
 ## Every name in the scheme
 
@@ -165,7 +173,7 @@ could preempt and undo; so both enables are set once, in `kernel_port_init()`.
 | `kernel_port_init()` | starts TIM2 as the 1 µs clock (PSC = 169, 32-bit, free-running); clears `CC1IF` and `CC2IF` and sets `DIER` = `CC1IE` \| `CC2IE`, once; sets each level's priority from `level_config` and enables its IRQ (CORDIC; PendSV is always enabled); TIM2 at 2 |
 | `cpp_elevator_create()` | builds the elevator on `kernel` and its users' pool (the `malloc` and every node constructed once); before reading "now", so the setup is not counted as lateness |
 | `cpp_elevator_start()` | Knuth's TIME 0 = now: attaches ELEV1..3 and USER1 to level 14 (`ELEVATOR_LEVEL`) and `immed`s USER1, the sole entry in level 14's WAIT list (as in Knuth); the elevator's nodes are started later by the users' steps, and a user's node is attached when U1 takes it from the pool |
-| `kernel_port_start()` | the kick, after the setup: rings every level once. Until here `main` owns the WAIT lists; from here on only each level's handler touches its own (rule 1). An empty level runs once and arms nothing |
+| `kernel_port_start()` | the kick, after the setup: rings every level once. Until here `main` owns the WAIT lists; from here on only each level's handler touches its own (rule 1). An empty level runs once and parks its alarm |
 | `Link_Poll()` | the Pi link's work: reads the bytes the UART interrupt stored, collects a line, at `'\n'` checks its CRC and replies; checks the link's timeouts |
 | `cpp_elevator_trace_poll()` | `TRACE` builds: turns the records level 14's steps wrote into lines and queues them for the UART's DMA. Here, not in a level, because formatting is slow; the levels can preempt it |
 | `__disable_irq()` | PRIMASK = 1: interrupts still happen, but their handlers wait (pending) |
@@ -189,6 +197,9 @@ could preempt and undo; so both enables are set once, in `kernel_port_init()`.
 | `kernel_stats_level_14`, `_15` | each level's `KernelStats`; `main.c`, GDB and `setup.sh` read them |
 | `ring(level)` | the doorbell: makes the level's handler pending. CORDIC: `NVIC->STIR = CORDIC_IRQn`; PendSV: `pend_kernel()`, i.e. `SCB->ICSR = PENDSVSET` (a system exception: `STIR` can't pend it). Called by `kernel_port_start()`. Several rings before it runs = one run |
 | `level_at<P>()`, `ring_at<P>()` | the compile-time versions, for code that knows its level's priority `P`: the level's row of `level_config` is then a constant, so its channel and IRQ fold into the code. The hot paths use them: `TIM2_IRQHandler`, `run_level<P>`, `arm<P>`. `level_at<P>()` is `levels[level_index(P)]`, so a priority with no level is a compile error |
+| `kernel_add_operation<P>(node, op)` | from any priority: posts `op` (`Operation::wake()`, `hold(deadline)` or `cancel()`) on the node's level P, then rings P if `op` needs it: a wake always, a hold only when `alarm_by<P>(deadline)` is false, a cancel never. See [SCHEME_EVENTS.md](SCHEME_EVENTS.md) |
+| `kernel_wake<P>(node)` | `kernel_add_operation<P>(node, Operation::wake())` |
+| `alarm_by<P>(deadline)` | level P's alarm will run the level by `deadline`: its `CCRx` is ahead of `now()` and not after `deadline`. A parked or passed alarm is not |
 | `NVIC->STIR`, `SCB->ICSR` | single writes, never a read-modify-write, so any context can ring safely; writing 0 to `ICSR`'s other bits does nothing |
 
 ### TIM2, the clock and the alarms
