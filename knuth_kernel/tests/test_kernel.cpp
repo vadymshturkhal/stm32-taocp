@@ -13,6 +13,11 @@
 //                a wake from the woken step runs it once more, cancel leaves a wake
 //                pending, a step on level 14 wakes a node on 15; threads wake while
 //                the level takes (also built with -fsanitize=thread)
+//   operations:  holds and cancels posted through the same stack: a hold is sorted in
+//                at the take, a cancel takes a held node out, the last post before the
+//                take wins, a re-posted hold moves the node, a past deadline is due at
+//                once, a deadline equal to a code stays a hold; threads post holds and
+//                cancels while the level takes
 //
 // A program here writes "time:name what" into a log, so a run is a string.
 //
@@ -141,7 +146,7 @@ void Woken::woken_note(WaitNode& n, std::uint32_t now) noexcept {
 // Wakes itself once from its own step, as a trace() call during the drain would
 static void wake_self_once(WaitNode& n, std::uint32_t now) noexcept {
     Woken::woken_note(n, now);
-    if (woken(n).runs == 1) woken(n).kernel->wake<15>(woken(n));
+    if (woken(n).runs == 1) (void)woken(n).kernel->wake<15>(woken(n));
 }
 
 // Counts only: the thread test's step (no log, the wakers run on other threads)
@@ -154,14 +159,14 @@ struct Waker : Program {
     static void wake_target(WaitNode& n, std::uint32_t now) noexcept {
         Waker& w = static_cast<Waker&>(n);
         note(w, now, "wake");
-        w.kernel->wake<15>(*w.target);
+        (void)w.kernel->wake<15>(*w.target);
     }
     Woken* target;
 };
 
-// One run of level 15, as the port's run_level does it: take the woken nodes, then every due step
+// One run of level 15, as the port's run_level does it: apply the posted operations, then every due step
 static void run_15(Kernel& k, std::uint32_t now) noexcept {
-    if (k.has_woken<15>()) k.take_woken<15>(now);
+    if (k.has_operations<15>()) k.apply_operations<15>(now);
     while (k.step<15>(now)) {}
 }
 
@@ -326,12 +331,12 @@ int main() {
         Woken a{k, log, "a"};
         const bool first = k.wake<15>(a);
         const bool second = k.wake<15>(a);
-        const bool pending = k.has_woken<15>();
+        const bool pending = k.has_operations<15>();
         const bool not_yet = !k.step<15>(10);       // not in the list before the take
         run_15(k, 10);
         check("two wakes before the take: the second merges (false), one run",
               first && !second && pending && not_yet && log == "10:a woken, "
-              && !k.has_woken<15>() && !k.get_next_time<15>());
+              && !k.has_operations<15>() && !k.get_next_time<15>());
     }
 
     // 14. Woken nodes run in wake order, ahead of a node already due
@@ -339,7 +344,7 @@ int main() {
         Kernel k; std::string log;
         Woken a{k, log, "a"}, b{k, log, "b"}, c{k, log, "c"}, d{k, log, "d"};
         k.hold(d, 0, 5);                            // due since 5
-        k.wake<15>(a); k.wake<15>(b); k.wake<15>(c);
+        (void)k.wake<15>(a); (void)k.wake<15>(b); (void)k.wake<15>(c);
         run_15(k, 10);
         check("wake a, b, c with d due: a b c d",
               log == "10:a woken, 10:b woken, 10:c woken, 10:d woken, ");
@@ -349,12 +354,12 @@ int main() {
     {
         Kernel k; std::string log;
         Woken a{k, log, "a", &wake_self_once};
-        k.wake<15>(a);
+        (void)k.wake<15>(a);
         run_15(k, 10);
-        const bool rewoken = k.has_woken<15>() && log == "10:a woken, ";
+        const bool rewoken = k.has_operations<15>() && log == "10:a woken, ";
         run_15(k, 11);
         check("a wake during the step: the run ends, the next run takes it",
-              rewoken && log == "10:a woken, 11:a woken, " && !k.has_woken<15>());
+              rewoken && log == "10:a woken, 11:a woken, " && !k.has_operations<15>());
     }
 
     // 16. Waking a held node runs it now, and not again at its old time
@@ -362,7 +367,7 @@ int main() {
         Kernel k; std::string log;
         Woken a{k, log, "a"};
         k.hold(a, 0, 1000);
-        k.wake<15>(a);
+        (void)k.wake<15>(a);
         for (std::uint32_t t = 10; t <= 2000; ++t) run_15(k, t);
         check("held for 1000, woken at 10: runs at 10 only", log == "10:a woken, " && !k.get_next_time<15>());
     }
@@ -372,7 +377,7 @@ int main() {
         Kernel k; std::string log;
         Woken a{k, log, "a"};
         k.hold(a, 0, 1000);
-        k.wake<15>(a);
+        (void)k.wake<15>(a);
         k.cancel(a);
         const bool empty = !k.get_next_time<15>();
         run_15(k, 10);
@@ -430,7 +435,117 @@ int main() {
         }
         for (std::uint32_t p : pushed_by) pushed += p;
         check("4 threads wake their own node and a shared one: every push runs once, none is left",
-              each_ran && runs == pushed && !k.has_woken<15>() && !k.get_next_time<15>());
+              each_ran && runs == pushed && !k.has_operations<15>() && !k.get_next_time<15>());
+    }
+
+    // 20. A posted hold is sorted in at its deadline when the level takes, not before
+    {
+        Kernel k; std::string log;
+        Woken a{k, log, "a"};
+        const bool pushed = k.add_operation<15>(a, Operation::hold(500));
+        const bool not_yet = !k.get_next_time<15>();     // the poster doesn't touch the list
+        for (std::uint32_t t = 10; t <= 1000; ++t) run_15(k, t);
+        check("hold(500) posted at 10: in the list after the take, runs at 500 only",
+              pushed && not_yet && log == "500:a woken, " && !k.get_next_time<15>());
+    }
+
+    // 21. A posted cancel takes a held node out: it never runs
+    {
+        Kernel k; std::string log;
+        Woken a{k, log, "a"};
+        k.hold(a, 0, 100);
+        k.add_operation<15>(a, Operation::cancel());
+        for (std::uint32_t t = 10; t <= 1000; ++t) run_15(k, t);
+        check("held for 100, cancel posted at 10: never runs, the list is empty",
+              log.empty() && !k.get_next_time<15>() && !k.has_operations<15>());
+    }
+
+    // 22. The last operation before the take wins, and the stack holds the node once
+    {
+        Kernel k; std::string log;
+        Woken a{k, log, "a"}, b{k, log, "b"}, c{k, log, "c"};
+        const bool first = k.add_operation<15>(a, Operation::hold(300));
+        const bool merged = !k.add_operation<15>(a, Operation::cancel());  // hold, then cancel: cancelled
+        k.add_operation<15>(b, Operation::cancel());
+        k.add_operation<15>(b, Operation::hold(200));                       // cancel, then hold: held at 200
+        k.add_operation<15>(c, Operation::hold(900));
+        (void)k.wake<15>(c);                                                // hold, then wake: runs now
+        for (std::uint32_t t = 10; t <= 1000; ++t) run_15(k, t);
+        check("a: hold then cancel, b: cancel then hold(200), c: hold(900) then wake",
+              first && merged && log == "10:c woken, 200:b woken, " && !k.get_next_time<15>());
+    }
+
+    // 23. A re-posted hold moves the node: only the last deadline runs
+    {
+        Kernel k; std::string log;
+        Woken a{k, log, "a"};
+        k.add_operation<15>(a, Operation::hold(100));
+        run_15(k, 10);                                    // taken: held for 100
+        k.add_operation<15>(a, Operation::hold(400));     // a newer deadline, as for the next line
+        for (std::uint32_t t = 11; t <= 1000; ++t) run_15(k, t);
+        check("held for 100, re-posted for 400 before 100: runs at 400 only",
+              log == "400:a woken, " && !k.get_next_time<15>());
+    }
+
+    // 24. A hold posted for a time already past is due at once
+    {
+        Kernel k; std::string log;
+        Woken a{k, log, "a"};
+        k.add_operation<15>(a, Operation::hold(5));
+        run_15(k, 20);
+        check("hold(5) taken at 20: runs at 20", log == "20:a woken, ");
+    }
+
+    // 25. Threads post holds and cancels while the level takes: each node ends as its last post
+    {
+        Kernel k; std::string log;
+        constexpr int threads = 4;
+        constexpr int posts = 100000;
+        Woken n0{k, log, "n0", &count_run}, n1{k, log, "n1", &count_run},
+              n2{k, log, "n2", &count_run}, n3{k, log, "n3", &count_run};
+        Woken* nodes[threads] = {&n0, &n1, &n2, &n3};
+        std::atomic<int> done{0};
+
+        // the taker's clock stays at 1, far behind every deadline: a held node never runs here
+        std::vector<std::thread> posters;
+        for (int i = 0; i < threads; ++i) {
+            posters.emplace_back([&, i] {
+                for (int n = 0; n < posts; ++n) {
+                    k.add_operation<15>(*nodes[i], Operation::hold(1'000'000u + static_cast<std::uint32_t>(n)));
+                    k.add_operation<15>(*nodes[i], Operation::cancel());
+                }
+                if (i % 2 == 0) k.add_operation<15>(*nodes[i], Operation::hold(2'000'000u));   // even ones end held
+                done.fetch_add(1, std::memory_order_release);
+            });
+        }
+        while (done.load(std::memory_order_acquire) < threads) run_15(k, 1);
+        for (std::thread& p : posters) p.join();
+        run_15(k, 1);                                     // the posts after the last take
+
+        bool ok = !k.has_operations<15>();
+        for (int i = 0; i < threads; ++i) {
+            const bool held = nodes[i]->is_held();
+            ok = ok && nodes[i]->runs == 0 && held == (i % 2 == 0)
+                 && (!held || nodes[i]->get_next_time() == 2'000'000u);
+        }
+        if (!ok) {
+            for (int i = 0; i < threads; ++i)
+                std::println("  n{}: runs {}, held {}, next {}", i, nodes[i]->runs, nodes[i]->is_held(),
+                             nodes[i]->get_next_time());
+        }
+        check("4 threads post hold/cancel to their own node: none runs, each ends as its last post",
+              ok);
+    }
+
+    // 26. Operation: a deadline equal to a code stays a hold, moved earlier
+    {
+        constexpr Operation w = Operation::wake(), c = Operation::cancel();
+        constexpr Operation h1 = Operation::hold(0xFFFF'FFFFu), h2 = Operation::hold(0xFFFF'FFFEu);
+        constexpr Operation h3 = Operation::hold(0xFFFF'FFFDu), h0 = Operation::hold(0);
+        static_assert(w.is_wake() && !w.is_hold() && c.is_cancel() && !c.is_hold());
+        check("hold(0xFFFFFFFF/FE) → 0xFFFFFFFD, hold(0xFFFFFFFD) and hold(0) as they are",
+              h1.is_hold() && h1.deadline() == 0xFFFF'FFFDu && h2.is_hold() && h2.deadline() == 0xFFFF'FFFDu
+              && h3.deadline() == 0xFFFF'FFFDu && h0.is_hold() && h0.deadline() == 0);
     }
 
     std::println("\n{}", failures ? "SOME TESTS FAILED" : "all passed");

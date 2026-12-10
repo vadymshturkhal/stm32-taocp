@@ -10,7 +10,8 @@
 //                (a node type derived from WaitNode, like Knuth's user nodes)
 //   handlers:    a periodic node that re-holds itself, a handler that cancels
 //                another due node, a handler that cancels its own (running) node
-//   wrap:        deadlines on both sides of 0xFFFFFFFF -> 0
+//   wrap:        deadlines on both sides of 0xFFFFFFFF -> 0; hold_until's absolute
+//                deadline across the wrap and already past
 //   random:      100 000 random hold / cancel / time steps across the wrap,
 //                compared with a simple model that uses 64-bit time
 //
@@ -432,6 +433,28 @@ int main() {
         w.wait.hold(w.a, 0xFFFFF000u, 4096);    // due at exactly 0
         check("4096 ms from 0xFFFFF000: not ready at 0xFFFFFFFF, ready at 0",
               !w.wait.is_node_ready(0xFFFFFFFFu) && w.wait.is_node_ready(0));
+    }
+
+    // 16b. hold_until: an absolute deadline, across the wrap and already past
+    {
+        World w;
+        w.wait.hold_until(w.a, 0x10u);          // after the wrap
+        w.wait.hold_until(w.b, 0xFFFFFFF0u);    // before it
+        const bool a_time = w.a.get_next_time() == 0x10u;
+        run_until(w.wait, 0xFFFFFFF0u);
+        const std::string before_wrap = w.log;
+        run_until(w.wait, 0x10u);
+        check("hold_until 0x10 and 0xFFFFFFF0: NEXTTIME is the deadline, b runs before the wrap, a after",
+              a_time && before_wrap == "b" && w.log == "ba" && w.wait.is_empty());
+    }
+    {
+        World w;
+        w.wait.hold(w.b, 100, 50);              // due at 150
+        w.wait.hold_until(w.a, 5);              // already past at 100
+        const bool ready = w.wait.is_node_ready(100);
+        run_until(w.wait, 100);
+        check("hold_until 5 at 100: due at once, ahead of b (due at 150)",
+              ready && w.log == "a" && w.wait.get_next_time() == 150u);
     }
 
     // 17. Random holds, cancels and time steps, against the model
