@@ -131,8 +131,8 @@ public:
 private:
     friend class WaitList;
     std::atomic<WakeNode*> next_posted{nullptr};            // the next node on the level's stack
-    std::atomic<bool> is_posted{false};                      // on the stack, or taken and its operation not yet read
-    std::atomic<std::uint32_t> operation{Operation::WAKE};   // the last one posted: the level applies only that one
+    std::atomic<bool> is_posted{false};                     // on the stack, or taken and its operation not yet read
+    std::atomic<std::uint32_t> operation{Operation::WAKE};  // the last one posted: the level applies only that one
 };
 
 /*
