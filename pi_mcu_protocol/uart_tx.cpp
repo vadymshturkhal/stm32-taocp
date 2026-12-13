@@ -30,6 +30,7 @@
 #endif
 
 static constexpr std::uint32_t TIMEOUT_US = 20'000;  // 20 ms; a full line takes 3.3 ms at 921,600 baud
+static constexpr std::uint32_t BUFFERS_QUANTITY = 3;
 
 /*
  * Called from the TX interrupt after a line is freed (complete or error).
@@ -67,7 +68,7 @@ public:
 
 private:
     void start() noexcept;
-    CircleOfBuffers<TxLine, 3> circle_;
+    CircleOfBuffers<TxLine, BUFFERS_QUANTITY> circle_;
     std::uint32_t dropped_ = 0;  // producer only
 
     /*
