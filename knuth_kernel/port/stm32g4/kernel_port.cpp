@@ -210,11 +210,13 @@ template <std::uint8_t P>
 static void run_level() noexcept
 {
     KernelStats& stats = level_at<P>().stats;
+    ++stats.wakes;
 
     /*
-     * Operations posted during the steps (by a step itself, or by an interrupt) are
-     * applied in this run: the loop goes round again instead of ringing for another run.
-     * One posted after the last look is caught by arm().
+     * Operations posted before this run, once, here. One posted during the steps (by a
+     * step itself, or by an interrupt) waits: arm() sees it and rings, and the next run
+     * applies it. On level 15 that run follows at once (PendSV tail-chains, no sleep in
+     * between): e.g. the TX node's hold, posted by the drain's first line of a burst.
      */
     if (kernel.has_operations<P>()) kernel.apply_operations<P>(now());
 
