@@ -5,7 +5,7 @@ docs link here instead of repeating them. Two builds of the same elevator:
 
 - **bare build:** [firmware/kernel_elevator](../firmware/kernel_elevator), CMSIS only,
   checked by `./setup.sh test`.
-- **Kernel-Elevator:** the CubeIDE project (HAL; its folder is still `Elevator-Primes`),
+- **Kernel-Elevator:** the CubeIDE project (HAL),
   built from this checkout ([CUBEIDE.md](../elevator/cpp_embedded_kernel/board/CUBEIDE.md)),
   with and without `TRACE` (392 lines over LPUART1 DMA at 921,600 baud).
 

@@ -6,7 +6,7 @@ checkout into the project, so there is one copy of the sources: an edit in CubeI
 an edit in the repository, and CubeMX's regeneration never touches them. The CubeIDE
 project itself (the `.ioc`, `main.c`, the HAL) stays outside the repository.
 
-Done this way in Kernel-Elevator (its folder: `Elevator-Primes`), a NUCLEO-G431RB project with only the kernel and the
+Done this way in Kernel-Elevator, a NUCLEO-G431RB project with only the kernel and the
 elevator (STM32CubeIDE, GCC 14.3). Its name appears in the paths below; use yours.
 
 ## 1. A path variable for the checkout
@@ -54,11 +54,11 @@ Properties → C/C++ Build → Settings → **MCU/MPU GCC Compiler → Include p
 same list under **MCU/MPU G++ Compiler**:
 
 ```
-"${workspace_loc:/Elevator-Primes/Core/Src}"
-"${workspace_loc:/Elevator-Primes/Core/Src/knuth_kernel}"
-"${workspace_loc:/Elevator-Primes/Core/Src/knuth_kernel/port/stm32g4}"
-"${workspace_loc:/Elevator-Primes/Core/Src/cpp_embedded_kernel}"
-"${workspace_loc:/Elevator-Primes/Core/Src/cpp_embedded_kernel/board/pendsv}"
+"${workspace_loc:/Kernel-Elevator/Core/Src}"
+"${workspace_loc:/Kernel-Elevator/Core/Src/knuth_kernel}"
+"${workspace_loc:/Kernel-Elevator/Core/Src/knuth_kernel/port/stm32g4}"
+"${workspace_loc:/Kernel-Elevator/Core/Src/cpp_embedded_kernel}"
+"${workspace_loc:/Kernel-Elevator/Core/Src/cpp_embedded_kernel/board/pendsv}"
 ```
 
 - `${workspace_loc:…}` resolves a linked folder to its real location in the checkout,

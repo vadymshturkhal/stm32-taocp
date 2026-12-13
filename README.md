@@ -16,7 +16,7 @@
 
 I planned to go through TAOCP in Python, until I saw that Knuth writes his programs in the MIX language and uses cycle counting methodology. I had two choices: to give up or to go further. Unexpectedly, I went further and bought a NUCLEO-G431RB board to test TAOCP's concepts on real hardware. This repository holds my results and my answer to the question: *can the concepts from The Art of Computer Programming be used on real hardware?*
 
-The repository now also includes:
+The repository now also includes (not in TAOCP):
 
 - An MPU-based [stack overflow guard](firmware/kernel_elevator#the-stack-guard).
 - Low-power sleep: the CPU sleeps in `__WFI` between deadlines with SysTick off (HAL's tick comes from TIM2), and [`kernel_port_sleep()`](knuth_kernel/port/stm32g4/SCHEME.md#every-name-in-the-scheme) runs from SRAM to avoid a G431 erratum (ES0431 §2.2.7: an instruction skipped after the wake).

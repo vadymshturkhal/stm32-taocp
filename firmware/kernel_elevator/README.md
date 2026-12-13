@@ -96,7 +96,7 @@ in `__WFI` fails with "Examination failed".
 
 ## Reference: the same elevator in Kernel-Elevator (HAL)
 
-Kernel-Elevator, the CubeIDE project (its folder is `Elevator-Primes`), runs the same
+Kernel-Elevator, the CubeIDE project, runs the same
 kernel and elevator with the HAL: 66 users, 1 Knuth unit = 1 ms, 170 MHz, SysTick off
 (`HAL_Tick_From_TIM2`), GCC 14.3, `-O3`, `-flto` on the C and the C++, `POOL_SIZE` 128,
 with or without the trace. Both builds' numbers, now and after each change:

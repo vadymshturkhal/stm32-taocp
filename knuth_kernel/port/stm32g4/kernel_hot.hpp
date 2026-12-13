@@ -7,7 +7,7 @@
  * don't move with the code around them in flash, so their cycles stop depending on the
  * layout. The build's linker script must place .ccmram in CCM SRAM with its load address
  * in flash, and the program must copy it before the first marked function runs: both
- * board builds (Elevator-Primes, firmware/kernel_elevator) do it in the first lines of
+ * board builds (Kernel-Elevator, firmware/kernel_elevator) do it in the first lines of
  * main().
  *
  * Without KERNEL_HOT_CCM, KERNEL_HOT stays empty and the code stays in flash. A stats
