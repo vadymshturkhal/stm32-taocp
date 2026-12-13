@@ -40,6 +40,9 @@ uint32_t UART_TX_Dropped(void);
 uint32_t UART_TX_HalRefused(void);
 uint32_t UART_TX_ErrorsIgnored(void);
 
+/* Lines aborted 20 ms after they started (the TX never finished them). 0 in a correct run. */
+uint32_t UART_TX_Timeouts(void);
+
 /*
  * From HAL_UART_ErrorCallback when the TX DMA failed (HAL_DMA_ERROR_TE on hdmatx):
  * drop the line, keep sending.

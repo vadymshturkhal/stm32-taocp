@@ -548,6 +548,17 @@ int main() {
               && h3.deadline() == 0xFFFF'FFFDu && h0.is_hold() && h0.deadline() == 0);
     }
 
+    // 27. hold_until: an absolute deadline, across the wrap; one already past is due at once
+    {
+        Kernel k; std::string log;
+        Program w{k, log, "w", &receive}, p{k, log, "p", &receive};
+        k.hold_until(w, 0x10u);              // 272 ms after 0xFFFFFF00, past the wrap
+        k.hold_until(p, 0xFFFFFE00u);        // 256 ms before 0xFFFFFF00
+        every_ms(k, 0xFFFFFF00u, 0x100u);
+        check("hold_until(0x10) from 0xFFFFFF00: runs at 16; hold_until a past time: runs at once",
+              log == "4294967040:p got, 16:w got, ");
+    }
+
     std::println("\n{}", failures ? "SOME TESTS FAILED" : "all passed");
     return failures != 0;
 }
