@@ -1,4 +1,4 @@
-# The elevator in real time on the STM32G4: PendSV, SysTick on
+# The elevator in real time on the STM32G4
 
 Knuth's CYCLE (TAOCP Vol. 1, §2.2.5) jumps from event to event in simulated
 time. Here the same elevator runs on a NUCLEO-G431RB in **real time**: the
@@ -9,25 +9,25 @@ time. Here the same elevator runs on a NUCLEO-G431RB in **real time**: the
 The elevator does the same work as on the PC, to the last bit: the same 544
 steps, the same checksum of TIME.
 
-**Since stage 2 (November 2026)** the port runs the kernel at two NVIC levels, each
-with its own `Kernel`: the elevator on level 14 (`CORDIC_IRQHandler`, CORDIC's spare
-vector, alarm on `CCR1`), and level 15 in PendSV (alarm on `CCR2`), which runs the
-trace drain. See [SCHEME.md](../../../../knuth_kernel/port/stm32g4/SCHEME.md).
-Since December 2026 the hot path (the three handlers and the steps) runs from the
-CCM SRAM (`KERNEL_HOT`): in Elevator-Primes, trace off, 149 cycles per step instead
-of 224, the longest 379, lateness 4 µs / 0.16 µs; trace on, 281 instead of 546, the
-longest 635, lateness 5 µs / 188 ns instead of 7 µs / 327 ns.
-The measurements below are from the one-PendSV-kernel version. With the two levels
-the steps, checksum, wakes and lateness are the same (bare build: 5 µs maximum,
-0.28 µs average). That needs the alarm path to take its level as a template
-argument: reading the level table at run time had cost 0.77 µs on average.
+**Since stage 2 (November 2026)** the port runs the kernel at two NVIC levels, one
+`Kernel` with a WAIT list for each: the elevator on level 14 (`CORDIC_IRQHandler`,
+CORDIC's spare vector, alarm on `CCR1`), and level 15 in PendSV (alarm on `CCR2`),
+which runs the trace drain and the TX timeout. See
+[SCHEME.md](../../../../knuth_kernel/port/stm32g4/SCHEME.md).
+The measurements below are from the one-PendSV-kernel version (October 2026). Today's
+numbers, and how each change since moved them:
+[RESULTS.md](../../../../knuth_kernel/RESULTS.md).
 
-The kernel itself is tickless (it wakes only at deadlines), but HAL's 1 ms
-SysTick still runs for `HAL_GetTick()` (the link's timeouts), so the CPU also
-wakes 1000 times a second. A tickless variant (SysTick off) comes later in a
-folder beside this one.
+The kernel is tickless: it wakes only at deadlines. The first version (October 2026,
+the results below) still ran HAL's 1 ms SysTick for `HAL_GetTick()` (the link's
+timeouts), so the CPU also woke 1000 times a second. Since 2026-11-06,
+`HAL_Tick_From_TIM2()` in the [port](../../../../knuth_kernel/port/stm32g4/kernel_port.cpp)
+makes `HAL_GetTick()` read TIM2 and stops SysTick, in the same project rather than a
+folder beside this one: this folder's `main.c` calls it before the elevator starts, and so
+do Kernel-Elevator's ([CUBEIDE.md](../CUBEIDE.md)) and the
+[bare build](../../../../firmware/kernel_elevator).
 
-## Result (66 users, 1 Knuth unit = 1 ms)
+## Result, October 2026 (66 users, 1 Knuth unit = 1 ms)
 
 Every build does the same work: 544 steps, checksum 2487227626 (the same as the
 PC and the earlier board runs), no refused operations, CPU idle 99.8 % of the
@@ -88,7 +88,7 @@ numbers down to the cycle.
 Awake: `elapsed_us - idle_us` = 12 227 µs, of which the steps are ~0.75 ms
 (`busy_cycles` / 170); the rest is mostly SysTick's 1 ms wake-ups (~1 µs each).
 
-## 4 users, with and without the trace
+## 4 users, with and without the trace (October 2026)
 
 The same elevator with `ELEVATOR_USERS 4` (in `main.c`): the users of
 [trace_4.txt](../../../measurements/trace_4.txt). Every run does the same

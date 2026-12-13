@@ -72,10 +72,10 @@ UndefinedBehaviorSanitizer, with the asserts on). CI
 ([elevator-cpp.yml](../../.github/workflows/elevator-cpp.yml)) checks all five on
 every push that changes this folder, the kernel or the traces.
 
-**On the board:** it runs in real time on the STM32G431, the kernel in PendSV
-woken by the TIM2 compare: the same 544 steps and checksum as on the PC, every
-step within 6 µs of its deadline (301 ns on average), the CPU asleep 99.8 % of
-the time. See [`board/`](board).
+**On the board:** it runs in real time on the STM32G431, on two kernel levels
+woken by TIM2's compares: the same 544 steps and checksum as on the PC. Its
+lateness, cycles and time awake: [RESULTS.md](../../knuth_kernel/RESULTS.md).
+See [`board/`](board).
 
 ## Layout
 

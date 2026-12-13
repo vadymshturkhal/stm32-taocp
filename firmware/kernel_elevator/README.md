@@ -9,12 +9,14 @@ now ([SCHEME.md](../../knuth_kernel/port/stm32g4/SCHEME.md)).
 
 ```
 ./setup.sh           # fetch + build -> build/elevator.elf
-./setup.sh test      # build, flash, wait for the run, read the numbers: PASS = 544 steps,
-                     # checksum 2487227626, 473 wakes, idle within the run, stack guard on, 0 faults
+./setup.sh test      # build, flash, wait for the run, read the numbers: PASS = steps, checksum
+                     # and wakes as EXPECT_* in setup.sh, idle within the run, stack guard on, 0 faults;
+                     # then the bare build's column of knuth_kernel/RESULTS.md "Now", if a number changed
 ```
 
-Expected, as in the CubeIDE project: 544 steps, checksum 2487227626, no
-refused operations; the cycle counts depend on the compiler version.
+Expected, as in Kernel-Elevator: 544 steps, checksum 2487227626, no refused
+operations. The rest depends on the compiler version:
+[RESULTS.md](../../knuth_kernel/RESULTS.md).
 
 ## How to build
 
@@ -45,6 +47,15 @@ see "On the board" below. With the compiler on PATH, `./setup.sh` needs no
 ./setup.sh clean                              # CMake keeps the compiler a build folder was configured with
 TOOLCHAIN_DIR=<folder with arm-none-eabi-gcc> ./setup.sh build
 ```
+
+Later runs without `TOOLCHAIN_DIR` use build/'s (setup.sh reads it from the CMake cache),
+so GDB comes from the same folder. Another `TOOLCHAIN_DIR` (empty for `PATH`'s) stops
+with "clean first" instead of being ignored.
+
+**Watch out:** the compiler is part of [RESULTS.md "Now"](../../knuth_kernel/RESULTS.md#now),
+measured on CubeIDE's GCC 14.3 like Kernel-Elevator. A `./setup.sh test` on another one
+(Ubuntu's GCC 10.3 after a `clean`, say) rewrites the bare build's column with that
+compiler's numbers; its "since" cell names the compiler.
 
 **Plain CMake**, without the script (after one `./setup.sh fetch`):
 
@@ -83,80 +94,18 @@ STLINK_CFG=stlink-dap.cfg ./setup.sh test
 clears `DBG_SLEEP` in `DBGMCU_CR` on attach, and attaching to the core asleep
 in `__WFI` fails with "Examination failed".
 
-## Reference: the same elevator in the CubeIDE project (HAL)
+## Reference: the same elevator in Kernel-Elevator (HAL)
 
-The numbers to compare this build with. Elevator-Primes, a CubeIDE project
-with only the kernel and the elevator: 66 users, 1 Knuth unit = 1 ms, 170 MHz,
-SysTick off (`HAL_Tick_From_TIM2`), GCC 14.3, `-O3`, on the C++ `-std=c++20
--flto -DNDEBUG`, `POOL_SIZE` 128. Every run: 544 steps, checksum 2487227626, no
-refused operations, no dropped trace records.
-
-| | Trace off | Trace on | Old project (link + OLED in main) |
-|---|---:|---:|---:|
-| Cycles per step | **219** | 518 | — |
-| Longest step (cycles) | 665 | 1294 | — |
-| Lateness max / average | 6 µs / 286 ns | 7 µs / 408 ns | 6 µs / 327 ns |
-| Wake-ups | 473 | 1640 | 473 |
-| CPU awake (of 10.36 s) | **1.31 ms** | 30.4 ms | 2.70 ms |
-| Idle | 99.99 % | 99.7 % | 99.97 % |
-
-- **Trace off:** the steps take 119 530 cycles (0.70 ms); the other 0.61 ms is
-  the wake-ups themselves (interrupt entry and exit, PendSV, one pass of main):
-  about 220 cycles (1.3 µs) per wake-up.
-- **Trace on** (`TRACE`, lines over LPUART1 DMA at 921 600 baud): +299 cycles
-  per step for writing the records in PendSV; about 29 ms in main, mostly
-  `snprintf` in `format_trace`: 392 lines at about 10 400 cycles each (measured
-  later with DWT, below); +1167 wake-ups, three interrupts per line (HAL's DMA
-  half-transfer and transfer-complete, then the UART's transfer-complete).
-- **Old project:** the extra ~1.4 ms awake is main's other work (`Link_Poll`,
-  the OLED, the trace poll). Its cycles per step were not recorded in that run.
-
-These were measured with one kernel level, in PendSV. With the two levels (trace
-off) the steps, checksum and wakes are the same. The lateness is too, once the
-alarm path takes its level as a template argument; reading the level table at run
-time (the first version) cost lateness and awake time. The Elevator-Primes rows
-were measured with `-flto` on the C++ only, except the last one, with `-flto` on the
-C as well (CubeIDE's Debug configuration now, and its CMake build). The earlier
-versions no longer build against today's `main.c`, so they weren't re-measured:
-
-| | Lateness max / average | CPU awake |
-|---|---:|---:|
-| Elevator-Primes, one level (above) | 6 µs / 286 ns | 1.31 ms |
-| Elevator-Primes, two levels, table at run time | 6 µs / 1.17 µs | 1.78 ms |
-| Elevator-Primes, two levels, templates | 5 µs / 0.28 µs | 1.37 ms |
-| Elevator-Primes, two levels, templates, `-flto` on the C too | 5 µs / 0.27 µs | 1.28 ms |
-| Elevator-Primes, the same, hot path in CCM SRAM (now) | **4 µs / 0.16 µs** | **1.03 ms** |
-| This build, one level | 5 µs / 0.28 µs | 1.33 ms |
-| This build, two levels, table at run time | 5 µs / 0.77 µs | 1.61 ms |
-| This build, two levels, templates | 5 µs / 0.28 µs | 1.32 ms |
-| This build, two levels, templates, hot path in CCM SRAM (now) | **3 µs / 0.15 µs** | **1.10 ms** |
-
-**The hot path in CCM SRAM** (December 2026): the three handlers and the elevator's
-steps run from the 10 KB CCM SRAM (`KERNEL_HOT`, see
-[the kernel README](../../knuth_kernel#on-the-board-two-kernel-levels)), without flash wait states.
-Flash → CCM, 66 users, every run with 544 steps and the same checksum:
-
-| | This build | Elevator-Primes, trace off | Elevator-Primes, trace on |
-|---|---:|---:|---:|
-| Cycles per step | 229 → **153** (−33 %) | 224 → **149** (−34 %) | 546 → **281** (−49 %) |
-| Longest step (cycles) | 659 → 384 | 693 → 379 | 1 280 → 635 |
-| Lateness max / average | 5 µs / 0.28 µs → **3 µs / 0.15 µs** | 5 µs / 0.26 µs → **4 µs / 0.16 µs** | 7 µs / 327 ns → **5 µs / 188 ns** |
-| CPU awake (of 10.36 s) | 1.32 → 1.10 ms | 1.24 → 1.03 ms | 8.79 → 7.58 ms |
-| Wake-ups | 473 | 473 | 1 257 |
-
-- **Trace on** sends 392 lines over LPUART1 DMA, with the output byte-identical to the
-  PC's and 0 records dropped. Its record path is `trace_record`, one ordinary function
-  in CCM: the `trace` template only packs the numbers and is always inlined, because GCC
-  can't place a function template in CCM (on a function template, LTO drops a section
-  attribute, and without LTO it's an error). While two copies of the template still ran
-  from flash, the same run took 454 cycles per step (longest 1 157): about 240 cycles
-  more per `trace()` call. `format_trace` runs on level 15 and stays in flash, unchanged
-  at about 1 390 cycles per line, which shows that only the moved code got faster.
+Kernel-Elevator, the CubeIDE project (its folder is `Elevator-Primes`), runs the same
+kernel and elevator with the HAL: 66 users, 1 Knuth unit = 1 ms, 170 MHz, SysTick off
+(`HAL_Tick_From_TIM2`), GCC 14.3, `-O3`, `-flto` on the C and the C++, `POOL_SIZE` 128,
+with or without the trace. Both builds' numbers, now and after each change:
+[RESULTS.md](../../knuth_kernel/RESULTS.md).
 
 ### The trace's formatter
 
-`format_trace` measured with DWT, line by line, in Elevator-Primes with the trace
-on (66 users, two kernel levels, `-O3`). Every version sends the same 392 lines,
+`format_trace` measured with DWT, line by line, in Kernel-Elevator with the trace
+on (November 2026, 66 users, two kernel levels, `-O3`). Every version sends the same 392 lines,
 byte for byte, as the PC build and its golden traces.
 
 With `-flto` on the C++ only:
@@ -219,13 +168,13 @@ then inline with the C++, and the trace's poll inlines into `main`:
 | `./setup.sh fetch` | CMSIS into `third_party/cmsis` (pinned commits, SHA-256 checked) |
 | `./setup.sh build` | CMake configure and build: `build/elevator.elf`, `build/elevator.map` |
 | `./setup.sh flash` | build (only what changed), then program the board over the ST-LINK (OpenOCD) |
-| `./setup.sh results` | read `elevator_phase`, `elevator_cpp.checksum`, `kernel_stats_level_14`, `elevator_cpp` (with `stack_used`), `is_stack_guard_on`, `stack_guard_fault` from the board (GDB through OpenOCD) |
-| `./setup.sh test` | `build`, `flash`, wait 12 s (the run takes 10.4 s), `results`, then PASS or FAIL: steps, checksum, 473 wakes, `idle_us` ≤ `elapsed_us`, the stack guard on and `stack_guard_fault.count` = 0. Wakes and idle catch broken sleep accounting, which steps and checksum don't (the `DBG_SLEEP` misfetch after `__WFI`) |
+| `./setup.sh results` | read `PRINTS` (`elevator_phase`, `elevator_cpp`, `kernel_stats_level_14` and `_15`, `is_stack_guard_on`, `stack_guard_fault`) from the board (GDB through OpenOCD), one `name=value` line each |
+| `./setup.sh test` | `build`, `flash`, wait 12 s (the run takes 10.4 s), `results`, then PASS or FAIL: steps, checksum and wakes (`EXPECT_*`), `idle_us` ≤ `elapsed_us`, the stack guard on and `stack_guard_fault.count` = 0. Wakes and idle catch broken sleep accounting, which steps and checksum don't (the `DBG_SLEEP` misfetch after `__WFI`). After a PASS, [tools/results_now.py](../../tools/results_now.py) rewrites the bare build's column of [RESULTS.md "Now"](../../knuth_kernel/RESULTS.md#now) if a number changed (not with `STATS=1`); `build/results.txt` keeps the run's lines |
 | `./setup.sh clean` | remove `build/` |
 
 | Setting | Default |
 |---|---|
-| `TOOLCHAIN_DIR=<path>` | `arm-none-eabi-gcc` from `PATH` |
+| `TOOLCHAIN_DIR=<path>` | build/'s, the one it was configured with; without build/, `arm-none-eabi-gcc` from `PATH`. Another one: `./setup.sh clean` first |
 | `STATS=1` | off; on: `KNUTH_KERNEL_STATS` (the WAIT list's counters: sortins, list and walk lengths) |
 
 Needs: `curl`, `sha256sum`, `cmake` >= 3.20, `arm-none-eabi-gcc` >= 10
@@ -241,7 +190,8 @@ stack with `0xDEADBEEF` and makes the bottom 128 bytes of the 1 KB stack
 CCM SRAM that holds the hot path) inaccessible. An overflow becomes a
 HardFault, which records the fault in `stack_guard_fault`, instead of silently
 overwriting the heap. `stack_used` in `elevator_cpp` is the deepest the stack
-went (painted): 228 of 896 bytes in a normal run. How it works:
+went (painted), in bytes of the 896
+([RESULTS.md](../../knuth_kernel/RESULTS.md)). How it works:
 [SCHEME.md](../../knuth_kernel/port/stm32g4/SCHEME.md#the-stack-guard-stack_guardc).
 
 **Why 128 bytes and not 32.** The first FPU instruction in thread mode sets
@@ -253,7 +203,7 @@ first depends on the build:
 | Build | Compiler | What sets `FPCA` first |
 |---|---|---|
 | Bare build | GCC 10.3 | `stack_guard_init()`: the paint loop compiles to `vldr` + `vstmia` (FPU registers). There's no BSP in this build. |
-| Elevator-Primes | GCC 14.3 (CubeIDE) | `BSP_LED_Init` and `BSP_PB_Init` (`vldr`/`vstr d7`). Here the same paint loop compiles to `strd r2, r2, [r3]`, plain integer registers. |
+| Kernel-Elevator | GCC 14.3 (CubeIDE) | `BSP_LED_Init` and `BSP_PB_Init` (`vldr`/`vstr d7`). Here the same paint loop compiles to `strd r2, r2, [r3]`, plain integer registers. |
 
 So assume the extended frame in every build: a 104-byte frame that starts
 above a 128-byte guard can't end below it. The size is `_Stack_Guard_Size` in

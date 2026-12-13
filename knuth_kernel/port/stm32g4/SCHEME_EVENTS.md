@@ -6,9 +6,10 @@ hold it until a deadline, or cancel it.
 
 **Status:** the wake stack (`kernel_wake<P>`, since 2026-11-30) became the operation
 stack on 2026-12-09: the same stack, and every post now carries one of three
-operations. Its first user is the trace drain on level 15, woken by the elevator's
-`trace()` on level 14 and, after a stall, by the TX-complete interrupt (priority 0).
-Next: the TX timeout (a hold), then the button and the I2C DMA.
+operations. Two users, both on level 15: the trace drain, woken by the elevator's
+`trace()` on level 14 and, after a stall, by the TX-complete interrupt (priority 0);
+and the TX timeout (since 2026-12-13), a hold posted once per burst of lines
+([below](#the-second-user-the-tx-timeout)). Next: the button and the I2C DMA.
 
 ## The operation stack
 
@@ -65,7 +66,7 @@ applies the operations to its list.
 
   A merged post may replace one that didn't ring (a covered hold, a cancel), so a
   merged wake rings too. A ring while the level is pending costs nothing: the wakes
-  with the trace stayed at 1,257.
+  with the trace stayed at 1,257 (before the TX timeout node).
 - **The post comes before the ring,** with a compiler fence between them: a poster
   below P would otherwise let P run and find nothing.
 - **Order:** the stack is newest first and each `immed` puts its node first, so woken
@@ -83,9 +84,9 @@ applies the operations to its list.
   either way. Looking at every pass of the step loop cost 5 cycles a step for nothing.
 - **An empty level parks its alarm** a whole wrap away (`now() - 1`, 71.6 minutes).
   Left alone, the last deadline in `CCRx` would still fire and run the level for
-  nothing: +199 wakes once a timeout node held deadlines on level 15.
+  nothing, once a timeout node holds deadlines on level 15 ([SCHEME.md](SCHEME.md#edge-cases)).
 - **The cost of an empty check:** `ldr`, `cmp`, `bne` per run: +0.2 cycles a step
-  (`busy_cycles` 121,599 → 121,733, Elevator-Primes, 66 users).
+  (`busy_cycles` 121,599 → 121,733, Kernel-Elevator, 66 users, measured 2026-11-30).
 - **Lock-free only:** `wait_list.hpp` `static_assert`s that the three atomics are
   lock-free (LDREX/STREX, Cortex-M3 and up).
 
@@ -138,11 +139,68 @@ When every TX buffer is busy the drain stops. It sets `drain_stalled` *before* t
 `UART_TX_Begin` once more, so a completion between the failed try and the flag is not
 lost; the TX interrupt then wakes it with `drain_stalled.exchange(false)`.
 
-**Measured** (Elevator-Primes, TRACE on, 66 users): the output is byte-identical (392
+**Measured** 2026-11-30 (Kernel-Elevator, TRACE on, 66 users): the output is byte-identical (392
 lines, 24,711 B), also with a 1-line TX circle (56 stalls, each woken by the TX
 interrupt). The wake costs level 14 about 70 cycles per `trace()` (`busy_cycles`
 268.6k → 296.2k against the drain in `main`), and the CPU wakes stay at 1,257: level 15
 tail-chains after level 14.
+
+## The second user: the TX timeout
+
+A line whose DMA never completes would keep its TX buffer for ever, and the trace would
+stop. `tx_node` ([uart_tx.cpp](../../../pi_mcu_protocol/uart_tx.cpp)), a `WakeNode` on
+`UART_TX_LEVEL` (15), aborts it. Its deadline is lazy, the way Linux's netdev TX
+watchdog uses `trans_start`: every line's start moves it, and the node posts a hold
+only once per burst.
+
+```
+prio 0 / level 15   UartTx::start(), each line: tx_node.watch(now)
+                      started_ = now                       (moves the deadline)
+                      watching_ was false? → kernel_add_operation<15>(tx_node,
+                                                Operation::hold(now + 20 ms))
+level 15            the node's step, at started_ + 20 ms, masked (PRIMASK):
+                      a line still out and its deadline passed? → abort it, free its
+                        buffer, start the next line, count it (UART_TX_Timeouts())
+                      a line still out? → kernel.hold_until(tx_node, deadline())
+                      idle?             → stop(): watching_ = false, no hold
+```
+
+- **No cancel, and nothing posted per line.** The TX-complete interrupt doesn't touch
+  the node: the node's run finds the TX idle and stops. One hold per burst, one store
+  (`started_`) per line.
+- **The step re-holds itself on its own level**, with `kernel.hold_until`, not a post
+  (rule 1 lets it).
+- **Masked, because the interrupt also starts lines:** the check, the abort, `start()`
+  and the re-hold or `stop()` are one unit for `TxCplt`. HAL's `TxCplt` can't run inside
+  HAL's abort, and no line can start between "idle" and `stop()` (it would see
+  `watching_` still set and post nothing).
+- **20 ms** against a 300-byte line's 3.3 ms at 921,600 baud: a 6× margin.
+
+### Measured 2026-12-13
+
+Kernel-Elevator, TRACE on, 66 users; the serial output byte-identical in every run:
+
+| | before | with `tx_node` |
+|---|---:|---:|
+| CPU wakes | 1,257 | **1,476** |
+| level 15 runs (`wakes`) / steps | — / 336 | 819 / 600 |
+| level 15 lateness, max | 1 µs | 8 µs |
+| awake (of 10.36 s) | 7,623 µs | 8,654 µs |
+| TX timeouts | — | 0 |
+
+- **+219 CPU wakes:** one per burst, the deadline run that finds the TX idle and
+  stops, with the CPU asleep.
+- **Level 15's 819 runs:** 600 with a step (336 drains, 264 timeout steps: one stop per
+  burst, the rest re-holds while a burst lasts) and 219 without one: 218 runs that only
+  take a burst's hold (the drain posts it, the hold rings because the alarm is parked,
+  and the run tail-chains after the drain's), plus `kernel_port_start()`'s kick.
+- **8 µs:** the first timed node on level 15. A deadline that comes during a drain step
+  waits for the rest of it (the longest is about 30 µs): a step runs to completion on
+  its level. 8 µs late on 20 ms doesn't matter.
+- **With `LPUART1_IRQn` left disabled:** all 392 lines time out, the output is still
+  identical, 1,226 wakes.
+- **Trace off:** the same stats bit for bit, so an idle node costs nothing; +808 bytes
+  of code.
 
 ## What was here before, and why it went
 
@@ -163,7 +221,7 @@ It went on 2026-11-26 for two reasons:
    old one-`Kernel`-per-level layout.
 
 Its check on every pass of the loop cost about 3 cycles a step (`busy_cycles`
-121,940 → 121,488 without it).
+121,940 → 121,488 without it; Kernel-Elevator, measured 2026-11-26).
 
 Also considered: a pending bit per wakeable node (`fetch_or`, then `exchange(0)` and
 CLZ). It takes at most 32 nodes per word and runs them in bit order, not wake order.
@@ -183,7 +241,7 @@ hold or a cancel would still need the operation word.
   taken in the ISR.
 - **The button's priority.** `BSP_BUTTON_USER_IT_PRIORITY` in
   `stm32g4xx_nucleo_conf.h` (applied by `BSP_PB_Init()`) defaults to 15, the same as
-  PendSV, so the button couldn't preempt a step. Elevator-Primes moves it to 3 with
+  PendSV, so the button couldn't preempt a step. Kernel-Elevator moves it to 3 with
   `NVIC_SetPriority()` after `BSP_PB_Init()`, in a USER CODE block, so it survives
   regeneration. 3 is still free for the ISRs that will wake nodes: `level_config`'s
   `static_assert`s keep every kernel level at 4..15.

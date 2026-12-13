@@ -8,7 +8,7 @@
 [![Pi-MCU protocol](https://github.com/vadymshturkhal/stm32-taocp/actions/workflows/pi-mcu-protocol.yml/badge.svg)](https://github.com/vadymshturkhal/stm32-taocp/actions/workflows/pi-mcu-protocol.yml)
 
 - This repository contains Python, C, C++ and hand-tuned ARM Assembly implementations of [Algorithms](#algorithms) and [Data Structures](#data-structures) from The Art of Computer Programming, Vol.1, and a [Raspberry Pi ↔ STM32 protocol](#systems) built from its ideas.
-- [Knuth kernel](#systems): Knuth's 1968 CYCLE running as a real-time kernel on the Cortex-M4, at two interrupt priority levels woken by a hardware timer: every event within 6 µs of its deadline, the CPU asleep 99.8% of the time, the same result as the simulation to the last bit.
+- [Knuth kernel](#systems): Knuth's 1968 CYCLE running as a real-time kernel on the Cortex-M4, at two interrupt priority levels woken by a hardware timer: every event within a few microseconds of its deadline, the CPU asleep almost all the time ([the numbers](knuth_kernel/RESULTS.md)), the same result as the simulation to the last bit.
 - [Firmware](#firmware): the elevator on the Knuth kernel from one script: it builds, flashes the board and checks the run, with an MPU guard against stack overflow.
 - [Paper](#papers): *Is C++ Slower than C on a Cortex-M4?* A controlled measurement on the board: the same design costs the same in both languages.
 
@@ -93,7 +93,7 @@ I planned to go through TAOCP in Python, until I saw that Knuth writes his progr
   | **Falsification attempts** | an inline-ASM `sortin`, `noinline` hot functions, the kernel by value: they disproved the explanations, not the result |
   | **Control** | the C design written in C++: only the language changes |
   | **Confounder found** | `-flto` set on the C folder only: a hidden variable in the setup |
-  | **Controlled result** | equal flags: 198 / 198 / 197 cycles per step, and 142 / 140 / 171 with LTO |
+  | **Controlled result** | equal flags: the same cycles per step in C and in C++ (the table above) |
   | **Validity checks** | an on-board checksum (`same_run`), golden traces, PC tests under sanitizers |
   | **Threats to validity** | interrupts inside steps, code-placement noise (±1k cycles), one board and one compiler |
   | **Conclusion** | the language costs nothing; LTO and the design's guarantees do |
@@ -111,7 +111,8 @@ I planned to go through TAOCP in Python, until I saw that Knuth writes his progr
 - [Doubly Linked List](doubly_linked_list)
 - [Circle of Buffers](knuth_kernel#circleofbuffers-circle_of_buffershpp) (§1.4.4): Knuth's green, yellow and red buffers between a program and a device, with atomics.
   On the board it carries the UART's DMA transmit and the [elevator's trace](elevator/cpp_embedded_kernel/board/pendsv): printing from the kernel's steps
-  took the worst lateness to 604 µs, through the circle it stays at 6 µs, with the same output byte for byte.
+  made the worst lateness 100 times longer; through the circle it stays at a few microseconds, with the same output byte for byte
+  ([measured](knuth_kernel#circleofbuffers-circle_of_buffershpp)).
   [Tested](knuth_kernel/tests/test_circle_of_buffers.cpp) in CI under AddressSanitizer, UBSan and ThreadSanitizer.
 
 # Systems:
@@ -119,27 +120,11 @@ I planned to go through TAOCP in Python, until I saw that Knuth writes his progr
   programs are nodes, `HOLD`/`IMMED`/`CYCLE` are the scheduler, nodes created at run time come from an AVAIL-list
   storage pool (§2.2.3). Run to completion within a level (a higher level preempts a lower one), one stack, no heap after startup; tested in CI under AddressSanitizer and UBSan.
   On the STM32G431 it runs at two NVIC priority levels, each with its own WAIT list (14 in a spare interrupt vector, 15 in PendSV),
-  woken by TIM2's compares at each deadline ([board app](elevator/cpp_embedded_kernel/board)): max lateness 5 µs, average 0.28 µs,
-  as with the earlier single PendSV level (the alarm path takes its level as a template argument).
-  With the hot path (the handlers and the steps) moved from flash to the 10 KB CCM SRAM
-  (the bare build; the trace rows are Elevator sending 392 lines over UART DMA):
-  | Hot path | Flash | CCM SRAM | CCM |
-  |---|---|---|---|
-  | Cycles per step | 229 | **153** | −76 (−33%) |
-  | Lateness max | 5 µs | **3 µs** | −2 µs (−40%) |
-  | Lateness average | 0.28 µs | **0.15 µs** | −0.13 µs (−46%) |
-  | Cycles per step, trace on | 546 | **281** | −265 (−49%) |
-  | Lateness max, trace on | 7 µs | **5 µs** | −2 µs (−29%) |
-  | Lateness average, trace on | 327 ns | **188 ns** | −139 ns (−43%) |
-
-  With the flash prefetch on (`PRFTEN`), which speeds up only the code left in flash
-  (level 15's `format_trace` and HAL's UART/DMA handlers), trace on, the same build:
-  | Trace on | Prefetch off | Prefetch on | Prefetch |
-  |---|---|---|---|
-  | Time awake | 7 578 µs | **6 983 µs** | −595 µs (−8%) |
-  | Formatting a line (level 15), average | 1 391 cycles | **1 305 cycles** | −86 (−6%) |
-  | Formatting a line (level 15), max | 1 887 cycles | **1 792 cycles** | −95 (−5%) |
-  | Level 14's `busy_cycles` | 153 524 | 153 524 | 0: it runs from CCM |
+  woken by TIM2's compares at each deadline ([board app](elevator/cpp_embedded_kernel/board)), as on time as the earlier
+  single PendSV level (the alarm path takes its level as a template argument). Its numbers: [RESULTS.md](knuth_kernel/RESULTS.md).
+  Moving the hot path (the handlers and the steps) from flash to the 10 KB CCM SRAM cut the cycles per step by a third,
+  by half with the trace on; the flash prefetch, measured and left off, speeds up only the code left in flash
+  ([History](knuth_kernel/RESULTS.md#history)).
 
 - [Pi ↔ MCU protocol](pi_mcu_protocol) *(in progress: steps 1–3 of 9)*: a Raspberry Pi ↔ STM32 serial link built from TAOCP ideas:
   a lock-free circular queue (§2.2.2) between the UART interrupt and the main loop, CRC-framed lines,
@@ -149,7 +134,7 @@ I planned to go through TAOCP in Python, until I saw that Knuth writes his progr
 # Firmware:
 - [Knuth elevator](firmware/kernel_elevator): the C++ elevator on the [Knuth kernel](knuth_kernel) for the NUCLEO-G431RB,
   One script (`./setup.sh test`) fetches CMSIS, builds with CMake,
-  flashes the board and checks the run: 544 steps, the same checksum as the simulation, the CPU asleep 99.99% of the time,
+  flashes the board and checks the run: 544 steps, the same checksum as the simulation, the wake-ups and the time asleep,
   and an MPU guard at the bottom of the stack that turns an overflow into a recorded HardFault.
 
 # Papers:
@@ -157,7 +142,7 @@ I planned to go through TAOCP in Python, until I saw that Knuth writes his progr
   the elevator implemented three ways (C, the C design written in C++, and C++ on the [Knuth kernel](knuth_kernel)),
   measured with the DWT cycle counter on the NUCLEO-G431RB, with an on-board checksum proving all three run the same 544 events.
   A first comparison showed C++ 40% slower; a control version exposed the cause, `-flto` enabled for the C code only.
-  With identical flags C and C++ run at the same speed (198 vs 198 cycles per event, 142 vs 140 with LTO);
+  With identical flags C and C++ run at the same speed;
   the general kernel costs ~20% more under LTO, the price of its guarantees, not of the language.
   Sections: abstract, method, results, the confounder and the hypotheses it disproved, threats to validity;
   the full run history is in [RESULTS.md](elevator/measurements/RESULTS.md#history-c-vs-c-runs-in-order).
@@ -166,21 +151,4 @@ I planned to go through TAOCP in Python, until I saw that Knuth writes his progr
 
 ---
 
-*Claude (Opus 5.5) assistance:*
-- *Drafted all READMEs, SCHEME files and tests;*
-- *Ran the board tests and measurements (DWT, GDB, `setup.sh`) and reviewed the code. Worth noting that I re-measure every result.*
-- *Suggested, wrote and then proved that to_chars is faster than snprintf in trace.*
-- *After I asked to look at the `format_trace` assembly, found that libstdc++'s `to_chars` copies its 201-byte digit table onto the stack with `memcpy` for every number of 10 or more; with the digits written by hand the trace formats 2.6 times faster (3 740 → 1 430 cycles a line), with no table on the stack (the frame 280 → 56 bytes) and 624 bytes less flash;*
-- *Suggested to use template for kernel levels, for splitting compile/runtime code, then proved that templates provided some hints to compiler for optimizing kernel levels API usage: average lateness 0.77µs → 0.28 µs, at the cost of +288 bytes of flash.*
-- *Investigated why the G431 skipped an instruction after the masked `__WFI` with `DBG_SLEEP` (ES0431 §2.2.7, seen even with ST's workarounds), and moved `kernel_port_sleep()` to SRAM; checked in 20 code layouts, since the skip appeared only in layouts with `wfi` at an address ≡ 4 mod 8 (not in all of them).*
-- *That became possible after I insisted on a CMake build. In one of the later runs Claude flashed the CMake build to the MCU with the Debug settings and noticed that `idle_us` showed a garbage value, while the steps and the checksum were right; since then `./setup.sh test` also checks the wakes and `idle_us`. I asked Claude to investigate the cause and to give me links to the related documentation. I checked the documentation and told Claude to fix the bug accordingly.*
-- *Tested the stack guard on the board, with a deliberate overflow and the fault record, and wrote the static stack estimate, which matches the measured 228 bytes.*
-- *Suggested one Kernel per priority level for the kernel levels (stage 2); I later replaced it with one Kernel per MCU, holding a WAIT list for each level.*
-- *When a level had to wake a node on another level, suggested an events circle per poster, which is a bad design: a circle for every pair. I made each node know its level instead, so every operation goes to the node's own list.*
-- *Suggested templates and constexprs in Kernel.*
-- *Wrote the CI job.*
-- *Told that adding a `Trace Node` to a priority level 15 would break the "A program changes only its own nodes" rule, as it requires between priority levels interaction, e.g. from level 14 to level 15. I provided kernel.wake machinery which solves the interpriority calling without breaking any rule.*
-- *Suggested to use gState only for handling DMA and UART errors in UART_TX_OnError, I decided to handle these errors separately.*
-- *Measured that KNUTH_KERNEL_STATS with KERNEL_HOT_CCM consumes almost all 10 KB of CCM RAM.*
-- *Found, after the hot path moved to CCM and prefetch still sped up the trace, two copies of the `trace<>` template that GCC had left in flash (the 0- and 1-number ones, reached from every step through veneers): GCC doesn't place template code by section (with LTO it drops the attribute silently, without LTO it's a "section type conflict"): a template's code is compiled in every file that uses it, each copy in its own COMDAT section, and the linker keeps one, so the linker decides where it goes, not the attribute. Split `trace` into an always-inline template that only packs the numbers and one ordinary `trace_record` in CCM, keeping the compile-time format check: those two copies had cost ~240 cycles per trace call, and level 14 with the trace went 454 → 281 cycles per step (−38%), with the same output byte for byte. That was Claude's own word about Two Traces case and, as always, I measured the result.*
-- *Forced to use kernel.wake system for tx's in flight side, that was not a great decision but it helps me to grasp the generalization from kernel.wake to kernel.operations.*
+*Claude (Opus 5.5) assistance: [knuth_kernel/ClaudeAssistance.md](knuth_kernel/ClaudeAssistance.md).*

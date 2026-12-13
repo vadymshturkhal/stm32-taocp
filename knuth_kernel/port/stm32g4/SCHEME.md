@@ -6,7 +6,7 @@ each level also has its own stats:
 
 - **level 14**, run by `CORDIC_IRQHandler` (CORDIC's spare vector): the elevator;
 - **level 15**, run by PendSV: the background work, for now the trace drain (with
-  `TRACE`).
+  `TRACE`) and the UART's TX timeout (Kernel-Elevator, `UART_TX_LEVEL`).
 
 The levels are a table in [kernel_port_priorities.hpp](kernel_port_priorities.hpp).
 Each node knows its level: `kernel.attach<P>(node)` points the node at level P's
@@ -17,23 +17,22 @@ no locks; the NVIC does the preemption.
 An ISR or another level posts an operation on a node (wake, hold until a deadline,
 cancel) with `kernel_add_operation<P>(node, op)`, or wakes it with `kernel_wake<P>(node)`:
 the operation stack, see [SCHEME_EVENTS.md](SCHEME_EVENTS.md). The elevator's `trace()`
-on level 14 wakes the trace drain on level 15 this way.
+on level 14 wakes the trace drain on level 15 this way, and a line's start posts the TX
+timeout's hold on level 15.
 
-**Measured** (the bare build, 66 users): the same 544 steps, checksum 2487227626
-and 473 wakes as with the one PendSV kernel, the same maximum lateness, 5 µs, and
-the same **average lateness, 0.28 µs** (`late_sum_us` 151), awake 1.32 ms of the
-10.36 s. That needs the hot paths (`TIM2_IRQHandler`, `arm`, the race check's
-ring) to know their level at compile time: they are templates on the level's
-priority, so its row of `level_config` folds into constants (`TIM2_IRQHandler`:
-23 instructions). The first version read each level's channel and IRQ from
-`levels` at run time (51 instructions in the handler): average lateness 0.77 µs,
-awake 1.61 ms. The price of the templates: one copy of the drain loop per level,
-+288 bytes of flash.
+**Why templates** (measured 2026-11-23, the bare build, 66 users): two levels are as
+fast as one only if the hot paths (`TIM2_IRQHandler`, `arm`, the race check's ring)
+know their level at compile time. They are templates on the level's priority, so its
+row of `level_config` folds into constants. The first version read each level's
+channel and IRQ from `levels` at run time: `TIM2_IRQHandler` took 51 instructions
+(23 with the templates, about 8 with one level), the average lateness 0.77 µs and the
+time awake 1.61 ms, against 0.28 µs and 1.32 ms with the templates (one level:
+0.28 µs, 1.33 ms). The price: one copy of the drain loop per level, +288 bytes of flash (+232 in
+Kernel-Elevator). Today's numbers: [RESULTS.md](../../RESULTS.md).
 
-**One Kernel for both levels** (Elevator-Primes, 66 users, `-flto` on the C and the
-C++): `busy_cycles` 121,488, against 121,940 with one `Kernel` per level, and the
-same checksum, 5 µs maximum and 0.26 µs average lateness. The 3 cycles a step saved
-are the events check (`start_event`) that each pass of the loop no longer makes.
+**One Kernel for both levels** (2026-11-26): it also dropped the events check from
+every pass of the loop
+([SCHEME_EVENTS.md](SCHEME_EVENTS.md#what-was-here-before-and-why-it-went)).
 Each operation finds its list through the node's `list_`, one load. Finding it from a
 priority stored in the node, through a table, cost 11 to 25 cycles a step (measured
 in a scratch build, not in the repo).
@@ -156,7 +155,8 @@ own `CCRx`, clears only its own `CCxIF` (one write, rc_w0), and neither writes
 
 **A level's list becomes empty.** `arm()` parks the alarm: `CCRx = now() - 1`, a
 whole wrap away. Left at the old deadline, it could match soon and run the level for
-nothing (+199 wakes in a trace run, once a timeout node held deadlines on level 15).
+nothing (+199 wakes in a trace run, once a timeout node held deadlines on level 15;
+measured 2026-12-03).
 The parked alarm matches after 71.6 min and rings the level once: it finds nothing
 and parks again. Turning the alarm off would need a `DIER` write, a read-modify-write
 that the other level could preempt and undo; so both enables are set once, in
@@ -169,7 +169,7 @@ that the other level could preempt and undo; so both enables are set once, in
 
 | Name | What it does |
 |------|--------------|
-| `stack_guard_init()` | ([stack_guard.c](stack_guard.c)) first, before the clock: paints the stack and puts the MPU guard under it. In the bare build (`firmware/kernel_elevator/src/main.c`) and Elevator-Primes; not yet in this `main.c`. See [The stack guard](#the-stack-guard-stack_guardc) |
+| `stack_guard_init()` | ([stack_guard.c](stack_guard.c)) first, before the clock: paints the stack and puts the MPU guard under it. In the bare build (`firmware/kernel_elevator/src/main.c`) and Kernel-Elevator; not yet in this `main.c`. See [The stack guard](#the-stack-guard-stack_guardc) |
 | `kernel_port_init()` | starts TIM2 as the 1 µs clock (PSC = 169, 32-bit, free-running); clears `CC1IF` and `CC2IF` and sets `DIER` = `CC1IE` \| `CC2IE`, once; sets each level's priority from `level_config` and enables its IRQ (CORDIC; PendSV is always enabled); TIM2 at 2 |
 | `cpp_elevator_create()` | builds the elevator on `kernel` and its users' pool (the `malloc` and every node constructed once); before reading "now", so the setup is not counted as lateness |
 | `cpp_elevator_start()` | Knuth's TIME 0 = now: attaches ELEV1..3 and USER1 to level 14 (`ELEVATOR_LEVEL`) and `immed`s USER1, the sole entry in level 14's WAIT list (as in Knuth); the elevator's nodes are started later by the users' steps, and a user's node is attached when U1 takes it from the pool |
@@ -193,7 +193,7 @@ that the other level could preempt and undo; so both enables are set once, in
 | `kernel.attach<P>(node)` | puts the node on level P: sets its `list_` to level P's WAIT list (only while the node waits in no list). Every `hold`, `holdc`, `immed` and `cancel` then goes to that list, with one load. A node that was never attached fails an assert in debug builds |
 | `KernelLevel` | a level's changing part: a reference to its stats (a C global) and one to its row of `level_config` |
 | `levels` | `constinit std::array` of the two levels: built at compile time, no constructor runs before `main`. Each entry finds its config by priority |
-| `level_14`, `level_15` | the names programs use: `levels[0]`, the elevator; `levels[1]`, the trace drain and `tx_watchdog` (phase 3) |
+| `level_14`, `level_15` | the names programs use: `levels[0]`, the elevator; `levels[1]`, the trace drain and the TX timeout node (`tx_node`, [SCHEME_EVENTS.md](SCHEME_EVENTS.md#the-second-user-the-tx-timeout)) |
 | `kernel_stats_level_14`, `_15` | each level's `KernelStats`; `main.c`, GDB and `setup.sh` read them |
 | `ring(level)` | the doorbell: makes the level's handler pending. CORDIC: `NVIC->STIR = CORDIC_IRQn`; PendSV: `pend_kernel()`, i.e. `SCB->ICSR = PENDSVSET` (a system exception: `STIR` can't pend it). Called by `kernel_port_start()`. Several rings before it runs = one run |
 | `level_at<P>()`, `ring_at<P>()` | the compile-time versions, for code that knows its level's priority `P`: the level's row of `level_config` is then a constant, so its channel and IRQ fold into the code. The hot paths use them: `TIM2_IRQHandler`, `run_level<P>`, `arm<P>`. `level_at<P>()` is `levels[level_index(P)]`, so a priority with no level is a compile error |
@@ -228,7 +228,7 @@ that the other level could preempt and undo; so both enables are set once, in
 | `hold(node, now, delay)` | puts the node back in its level's WAIT list (`node.list_`), due `delay` from now (sorted in by time) |
 | `holdc(node, now, delay, step)` | the same, with a new step to run next |
 | `immed(node, now)` | puts the node first in the list: it runs in this same drain loop |
-| stats: cycles, lateness | DWT cycles of the step (`busy_cycles`, `max_cycles`); `now - deadline` in µs (`late_sum_us`, `max_late_us`). A step's cycles include any higher level that ran inside it. The elevator's average lateness is 0.28 µs and the maximum 5 µs, as with the one PendSV kernel (0.77 µs while the alarm path read the level table at run time) |
+| stats: cycles, lateness, wakes | DWT cycles of the step (`busy_cycles`, `max_cycles`); `now - deadline` in µs (`late_sum_us`, `max_late_us`); `wakes`, the runs of the level's handler, an alarm or a ring, with or without a step. Not the CPU's wakes: one CPU wake can run both levels (tail-chained) or none (an interrupt that rings no level, such as the TX's). A step's cycles include any higher level that ran inside it. The numbers: [RESULTS.md](../../RESULTS.md) |
 | `kernel.refused<P>()` | misuse level P refused in release builds (a free node held or cancelled, a due node with no step); 0 in a correct run. `kernel.refused()` is the sum over the levels |
 | `arm<P>()` | level P's next alarm (a template like `run_level<P>`, so the channel and IRQ are constants): list empty → return, no register touched; else the level's `CCRx` = the first node's `NEXTTIME` (the earliest deadline: the list is sorted by time; `kernel.get_next_time<P>()`, i.e. `head.right`, not the sentinel `head` itself), clear only its `CCxIF`, then the race check: if `now()` is already at or past the deadline, `ring_at<P>()` (a missed match comes back only after the 71.6 min wrap) |
 | `NEXTTIME` | a node's deadline in µs (Knuth's field name) |
@@ -251,7 +251,7 @@ _estack  0x20005800  ┬ the stack: 896 of the 1 KB reserve, grows down; MSP sta
 |------|--------------|
 | `stack_guard_init()` | returns with the guard off if the stack's bottom is not aligned to the guard's size. Paints the stack from above the guard up to 16 words below the current SP (its own frame) with `STACK_PAINT` (`0xDEADBEEF`). Then it sets MPU region 0 over the guard: no access (`AP` = 0), execute never (`XN`), size `_Stack_Guard_Size` from the linker script; `PRIVDEFENA` keeps the default map for the rest. Sets `is_stack_guard_on` |
 | `_Stack_Guard_Size` | 128, set in the `.ld`, with `ASSERT`s: a power of 2 ≥ 32, the stack's bottom aligned to it, smaller than the stack. 128, not 32: a frame with the FPU context is 104 bytes, so a frame that starts above the guard ends inside it, never below it in the heap |
-| `stack_guard_depth()` | the deepest the stack has gone since `stack_guard_init()`: scans up from the guard to the first word that is not the paint. `ElevatorRun.stack_used` in the bare build: 220 of 896 bytes with the two levels (228 with the one PendSV kernel) |
+| `stack_guard_depth()` | the deepest the stack has gone since `stack_guard_init()`: scans up from the guard to the first word that is not the paint. `ElevatorRun.stack_used` in both board builds, in bytes of the 896: [RESULTS.md](../../RESULTS.md) |
 | `HardFault_Handler` | an alias of `stack_guard_hard_fault` (naked; in the CubeIDE projects `stm32g4xx_it.c` branches to it). A push into the guard is a MemManage fault; MemManage is not enabled, so it escalates to HardFault. The entry moves MSP back to `_estack` (the old SP points into the guard) and passes the old SP and `EXC_RETURN` to `stack_guard_record()` |
 | `stack_guard_record()` | fills `stack_guard_fault`: CFSR, HFSR, MMFAR/BFAR (only when valid), LR and PC from the frame (when it was stacked), the old SP, `EXC_RETURN`, `count`. Then `BKPT` if a debugger is attached, else it loops for ever |
 | `stack_guard_fault` | the record, read by the debugger or `./setup.sh results`; `./setup.sh test` passes only with `is_stack_guard_on` = 1 and `count` = 0 |

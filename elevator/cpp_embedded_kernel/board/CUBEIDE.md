@@ -6,7 +6,7 @@ checkout into the project, so there is one copy of the sources: an edit in CubeI
 an edit in the repository, and CubeMX's regeneration never touches them. The CubeIDE
 project itself (the `.ioc`, `main.c`, the HAL) stays outside the repository.
 
-Done this way in Elevator-Primes, a NUCLEO-G431RB project with only the kernel and the
+Done this way in Kernel-Elevator (its folder: `Elevator-Primes`), a NUCLEO-G431RB project with only the kernel and the
 elevator (STM32CubeIDE, GCC 14.3). Its name appears in the paths below; use yours.
 
 ## 1. A path variable for the checkout
@@ -99,7 +99,7 @@ In USER CODE blocks, so CubeMX's regeneration keeps them:
 
 ## 7. The same build with CMake (optional)
 
-Elevator-Primes also builds with CMake, from the same checkout. Its `CMakeLists.txt`
+Kernel-Elevator also builds with CMake, from the same checkout. Its `CMakeLists.txt`
 reads `TAOCP` from `.project`, so both builds always use the same checkout:
 
 ```cmake
@@ -122,8 +122,7 @@ Keep its exclusions and CubeIDE's the same.
 ## 8. Check it
 
 Build, start a Debug session, and stop in `elevator_finish()` after the run (about
-10 s): 544 steps, checksum 2487227626, 473 wakes with the trace off, 0 refused
-operations. The firmware's [README](../../../firmware/kernel_elevator/README.md) has
-the reference numbers.
+10 s): 544 steps, checksum 2487227626, 0 refused operations, and the rest as in
+[RESULTS.md](../../../knuth_kernel/RESULTS.md).
 
 The linked files are the repository's: commit changes to them in the repository.

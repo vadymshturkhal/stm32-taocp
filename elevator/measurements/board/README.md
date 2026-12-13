@@ -69,8 +69,8 @@ Core/Src/knuth_kernel/        <- knuth_kernel/{wait_list,kernel,storage_pool}.hp
 | `c_*`, `cs_*`, `cpp_*` | C, C-style C++, kernel C++: `steps`, `start_cycles` (setup), `busy_cycles` (all steps), `total_cycles`, `cycles_per_step`, `checksum` |
 | `same_run` | **must be 1**: all three checksums (`sum = sum * 31 + TIME` after every step) and step counts agree, so all three did the same work |
 
-Expected with 66 users: **544** steps each, and about **198 / 198 / 197** cycles
-per step at `-O3`, **142 / 140 / 171** at `-O3 -flto`. Differences of about ±1k
+Expected with 66 users: **544** steps each, and the cycles per step in
+[RESULTS.md](../RESULTS.md#result-the-same-flags-for-all-three). Differences of about ±1k
 cycles per run come from code placement and are not significant.
 
 While it runs, the totals can also be watched in **Live Expressions**

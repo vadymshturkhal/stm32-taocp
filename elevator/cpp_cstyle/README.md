@@ -19,13 +19,7 @@ Only spellings that cost nothing differ: `namespace cstyle`, `constexpr`
 instead of `#define`, `nullptr`, `static_cast`, `bool`.
 
 It is the middle one of three versions compared on the STM32G4 board
-([RESULTS.md](../measurements/RESULTS.md#embedded-c-vs-c-stm32g4-cortex-m4--dwt-cyccnt-66-users)):
-
-| `-O3` on all three | [C](../c_embedded) | this (C-style C++) | [C++ on the Knuth kernel](../cpp_embedded_kernel) |
-|---|---|---|---|
-| no LTO | 198 cycles/step | **198** | 197 |
-| `-flto` | 142 | **140** | 171 |
-
+([RESULTS.md](../measurements/RESULTS.md#embedded-c-vs-c-stm32g4-cortex-m4--dwt-cyccnt-66-users)).
 The same design gives the same cycles in both languages: C++ costs nothing
 here. The kernel version's extra ~20% with LTO is the price of its guarantees
 (wrap-safe 32-bit time, no globals, re-hold = restart), not of C++.

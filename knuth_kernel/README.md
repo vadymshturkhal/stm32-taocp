@@ -11,16 +11,16 @@ and the storage pool are done and tested on the PC. On the STM32G431 the kernel
 runs at **two NVIC priority levels**, one `Kernel` with a WAIT list for each: level 14 in
 CORDIC's spare vector runs the elevator, level 15 in **PendSV** is for background
 work. TIM2's two **compare channels** wake them at each deadline
-([`port/stm32g4`](port/stm32g4)). The elevator runs in real time, every step within
-5 µs of its deadline
-([elevator/cpp_embedded_kernel/board](../elevator/cpp_embedded_kernel/board)), on
-average 0.28 µs, as with one level: the alarm path takes the level as a template
-argument, so the level table folds into constants (read at run time it cost 0.77 µs).
-With the hot path in CCM SRAM (below) a step takes 153 cycles instead of 229, and the
-lateness is 3 µs at most, 0.15 µs on average; with the trace on, 281 cycles instead of
-546 and 5 µs instead of 7.
-Next: a second program beside it, and UART interrupts as events (see
-[Roadmap](#roadmap)).
+([`port/stm32g4`](port/stm32g4)). The elevator runs in real time, every step a few
+microseconds after its deadline at most
+([elevator/cpp_embedded_kernel/board](../elevator/cpp_embedded_kernel/board)): the
+alarm path takes the level as a template argument, so two levels are as fast as one,
+and the hot path runs from CCM SRAM (below). The numbers, now and after each change:
+[RESULTS.md](RESULTS.md).
+Interrupts and other levels post to nodes (wake, hold until a deadline, cancel) from
+any priority; the users so far are the trace drain and the UART's TX timeout on level 15.
+Next: a second program beside it, Knuth's primes on an OLED, with the I2C DMA and the
+button as events (see [Roadmap](#roadmap)).
 
 ## The idea
 
@@ -190,8 +190,13 @@ public:
     void start(WaitNode& node, std::uint32_t now) noexcept;      // run as soon as possible (immed)
     void hold(WaitNode& node, std::uint32_t now) noexcept;       // run after the node's DELAY
     void hold(WaitNode& node, std::uint32_t now, std::uint32_t delay) noexcept;
+    void hold_until(WaitNode& node, std::uint32_t deadline) noexcept;   // an absolute time; one already past is due at once
     void holdc(WaitNode& node, std::uint32_t now, std::uint32_t delay, WaitNode::NextInst next) noexcept;
     void cancel(WaitNode& node) noexcept;
+
+    // from any priority, on a WakeNode: wake, hold until a deadline or cancel, applied by level P
+    template <std::uint32_t P> bool add_operation(WakeNode& node, Operation op) noexcept;
+    template <std::uint32_t P> bool wake(WakeNode& node) noexcept;   // add_operation<P>(node, Operation::wake())
 
     // these have no node, so the level is a template parameter: a fixed offset, no lookup
     template <std::uint32_t P> bool step(std::uint32_t now) noexcept;              // run at most one due node
@@ -344,43 +349,38 @@ if (TxLine* b = tx.assign()) {               // producer: main
 
 On the board it carries the UART's DMA transmit
 (`CircleOfBuffers<TxLine, 3>`) and the elevator's trace
-(`CircleOfBuffers<TraceRecord, 16>`): a step writes a record, and `main` formats it
-straight into a TX buffer, where the kernel levels can preempt it. With 4 users at 921 600 baud,
-max lateness is 6 µs (`printf` inside the steps: 604 µs; no trace: 4 µs),
-and the trace matches the PC's byte for byte.
+(`CircleOfBuffers<TraceRecord, 16>`): a step writes a record, and the drain on
+level 15 formats it straight into a TX buffer, where level 14 can preempt it. A line
+whose DMA never completes is aborted after 20 ms by the TX timeout, a node on level 15
+([SCHEME_EVENTS.md](port/stm32g4/SCHEME_EVENTS.md#the-second-user-the-tx-timeout)).
+Measured when the circle came (October 2026, one kernel level, 4 users at 921 600
+baud): max lateness 6 µs, against 604 µs with `printf` inside the steps and 4 µs with
+no trace, and the trace matches the PC's byte for byte.
 
 ## On the board: two kernel levels
 
 The STM32G4 port ([`port/stm32g4`](port/stm32g4), [SCHEME.md](port/stm32g4/SCHEME.md))
-runs the kernel at two NVIC priority levels, each with its own `Kernel`: the
-elevator on level 14 (CORDIC's spare vector), level 15 in PendSV. The hot paths
+runs the kernel at two NVIC priority levels, one `Kernel` with a WAIT list for each:
+the elevator on level 14 (CORDIC's spare vector), level 15 in PendSV. The hot paths
 (the alarm interrupt, the drain loop, `arm`) are templates on the level's
-priority, so each level's row of `level_config` folds into constants.
+priority, so each level's row of `level_config` folds into constants, and two levels
+are as fast as one. The numbers, now and after each change: [RESULTS.md](RESULTS.md).
 
-On the board (the [bare build](../firmware/kernel_elevator), 66 users), with 544
-steps, the checksum and 473 wakes in every run:
-
-| | Max / average lateness | Awake (of 10.36 s) | `TIM2_IRQHandler` |
-|---|---:|---:|---:|
-| One level (before) | 5 µs / 0.28 µs | 1.33 ms | ~8 instructions |
-| Two levels, table at run time | 5 µs / 0.77 µs | 1.61 ms | 51 |
-| Two levels, templates | 5 µs / 0.28 µs | 1.32 ms | 23 |
-| Two levels, templates, hot path in CCM SRAM | **3 µs / 0.15 µs** | **1.10 ms** | 23 |
-
-- **The price:** +288 bytes of flash in the bare build, +232 in Elevator-Primes,
-  because each level now has its own copy of the drain loop, inlined into its
-  handler.
-- **The stack is unchanged:** 392 of 896 bytes in the static estimate.
-- **The hot path in CCM SRAM** (`KERNEL_HOT`,
+- **The price of the templates:** each level has its own copy of the drain loop,
+  inlined into its handler: a few hundred bytes of flash
+  ([SCHEME.md](port/stm32g4/SCHEME.md)).
+- **The stack is unchanged** by the second level (stage 2, November 2026): 392 of 896
+  bytes in the static estimate.
+- **The hot path in CCM SRAM** (December 2026; `KERNEL_HOT`,
   [kernel_hot.hpp](port/stm32g4/kernel_hot.hpp)): the three handlers and the
   elevator's steps run from the 10 KB CCM SRAM at `0x10000000`, on the core's I-bus,
-  with no flash wait states and no dependence on where the code lands in flash.
-  Steps: 229 → 153 cycles on average, the longest 659 → 384. With the trace on
-  (Elevator-Primes, 392 lines over UART DMA): 546 → 281 cycles, the longest
-  1 280 → 635, lateness 7 µs / 327 ns → 5 µs / 188 ns, CPU awake 8.79 → 7.58 ms.
+  with no flash wait states and no dependence on where the code lands in flash:
+  about a third fewer cycles per step, half with the trace on
+  ([RESULTS.md](RESULTS.md#history)).
   The trace's record path is one ordinary function, `trace_record`, marked
   `KERNEL_HOT`; the `trace` template only packs the numbers and is always inlined,
-  because GCC can't place a function template by section. While two copies of the
+  because GCC can't place a function template by section (with LTO the section
+  attribute is dropped, without it it's an error). While two copies of the
   template still ran from flash, the trace-on steps took 454 cycles: about 240 cycles
   more per `trace()` call. It takes 6.7 KB of the CCM (7.4 KB with the trace); the
   linker script loads it from flash and `main()` copies it first. Stats
@@ -430,7 +430,7 @@ instead of asserted) and under AddressSanitizer and UndefinedBehaviorSanitizer;
 | Test                 | What it checks                                                        |
 |----------------------|-----------------------------------------------------------------------|
 | `test_wait_list.cpp` | at compile time: `holdc` with a literal `0` or `nullptr` as the step does not compile (it would hold a node with no step); order by time, FIFO for equal times, due exactly on time and once, cancel (twice), re-hold = restart, the node's own `DELAY`, `holdc` replacing the step, `get_next_inst` / `set_next_inst` (also on a waiting node), the node's and the list's `get_next_time`, `is_held`, `immed` ahead of overdue nodes, one node per step, one step function for many nodes with their own data, a periodic node, a step that cancels another, a step that cancels its own running node (no change), the 32-bit clock wrap; 100 000 random operations across the wrap compared with a 64-bit model |
-| `test_kernel.cpp`    | at compile time: `Kernel::holdc` with a literal `0` or `nullptr` as the step does not compile; a new kernel; `start` runs at once; `step` runs one due node and says so; `get_next_time`; `cancel`; programs: a blinker, a periodic counter, two programs side by side, a message (one program starts another, ahead of overdue nodes), a supervisor that stops a program; across the clock wrap; "jump to `get_next_time`" (event-driven, like `CYCLE`) gives the same run as "every millisecond" (like SysTick) |
+| `test_kernel.cpp`    | at compile time: `Kernel::holdc` with a literal `0` or `nullptr` as the step does not compile; a new kernel; `start` runs at once; `step` runs one due node and says so; `get_next_time`; `cancel`; programs: a blinker, a periodic counter, two programs side by side, a message (one program starts another, ahead of overdue nodes), a supervisor that stops a program; across the clock wrap; "jump to `get_next_time`" (event-driven, like `CYCLE`) gives the same run as "every millisecond" (like SysTick); posted operations: wakes merge until the level takes them, run in wake order ahead of a node already due, a wake from the woken step runs it once more in the next run, a wake moves a held node to now, `cancel` doesn't cancel a pending wake, a step on level 14 wakes a node on 15; a posted hold is sorted in at the take, a posted cancel takes a held node out, the last operation before the take wins, a re-posted hold moves the node, a hold already past is due at once; a deadline equal to an `Operation` code stays a hold; `hold_until` across the wrap; threads wake while the level takes (every node runs, nothing is left on the stack), and post holds and cancels (each node ends as its last post) |
 | `test_wait_list_stats.cpp` | with `KNUTH_KERNEL_STATS`: the length after holds, `immed`, a re-hold (unchanged), delete, delete twice, `delete_first` to empty; `sortins` counts `hold` and `holdc`, not `immed`; the walk from the tail (0 for the latest time, all nodes for the earliest, equal times after the ones already there); the sums and maxima against hand-computed values |
 | `test_storage_pool.cpp` | a count of 0 or a size that overflows gives a pool that is not `valid()`; exactly `count` nodes, then `nullptr`; the nodes are one block, distinct, aligned, not overlapping; `owns`; LIFO reuse; a free node is not held, and `cancel` on a popped node changes nothing; every node constructed once by the constructor and destroyed once with the pool; a reused node keeps its previous user's fields; a popped node held and run by a `WaitList`, pushed back and reused; 100 000 random pops and pushes compared with a model; `is_free` for a popped, a held and a pushed node; pushing a free node again (the AVAIL head or one below it), a held node, or another pool's node aborts (child processes, asserts on); the valid paths (held, cancelled twice, pushed, popped; a running step giving its own node back, like U6); `cancel`, `hold`, `holdc`, `immed` and `Kernel::cancel` on a free node abort with the asserts on, and with `NDEBUG` every misuse is refused (the list stays empty, the pool gives each node once) |
 | `test_circle_of_buffers.cpp` | empty; `assign` gives the same yellow buffer until `release`; full: `N` distinct buffers, then `nullptr`; FIFO order; a second `start_operation` refused while the device has a buffer; `cancel_operation` keeps it the oldest; a reused buffer keeps its contents; 1000 times around for N = 1 to 5; 200 000 random operations compared with a model; `release`, `cancel_operation` and `operation_is_completed` out of turn abort (child processes, asserts on); two threads, a producer and a device: 500 000 buffers, each once, in order, never torn; three threads, with `main` and the interrupt taking turns as the consumer: only the circle's atomics order that hand-off, checked by ThreadSanitizer |
@@ -445,9 +445,10 @@ instead of asserted) and under AddressSanitizer and UndefinedBehaviorSanitizer;
 3. **Run it on the MCU** (in progress): the kernel at two NVIC levels (14 in
    CORDIC's vector, 15 in PendSV), TIM2 as the 1 µs clock and its compares as the
    wake-ups, sleep (`WFI`) in between (done,
-   with the elevator); next a second program (the board's LED); UART interrupts turned into events
-   through a circle of buffers; a watchdog and a cycle budget per step
-   (DWT). Nodes created at run time come from a `StoragePool<T>` per node type
+   with the elevator); interrupts and other levels post operations to nodes through
+   the operation stack (done: the trace drain's wakes and the UART's TX timeout);
+   next a second program (Knuth's primes on an OLED, the I2C DMA and the button as
+   events); a watchdog (IWDG) and a cycle budget per step (DWT). Nodes created at run time come from a `StoragePool<T>` per node type
    (done and tested on the PC); a boundary-tag allocator (TAOCP §2.5) for
    blocks of different sizes may come later.
 4. **Port the elevator** ([`elevator/c_embedded`](../elevator/c_embedded)) to
