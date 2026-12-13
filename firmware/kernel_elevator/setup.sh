@@ -9,11 +9,14 @@
 #   ./setup.sh results    read the numbers from the running board (GDB + OpenOCD)
 #   ./setup.sh test       build, flash, wait for the run (~10.4 s), read, check 544 steps,
 #                         checksum 2487227626, 473 wakes, idle within the run,
-#                         the stack guard on and no HardFault
+#                         the stack guard on and no HardFault; then rewrite the bare
+#                         build's column of knuth_kernel/RESULTS.md "Now" if a number
+#                         changed (tools/results_now.py; not with STATS=1)
 #   ./setup.sh clean      remove build/ (third_party/ stays)
 #
 # Settings (environment):
-#   TOOLCHAIN_DIR=<path>  the folder with arm-none-eabi-gcc (default: from PATH)
+#   TOOLCHAIN_DIR=<path>  the folder with arm-none-eabi-gcc (default: build/'s, else PATH;
+#                         empty: PATH's). Another one than build/'s: ./setup.sh clean first
 #   STATS=1               build with KNUTH_KERNEL_STATS (the WAIT list's counters)
 #   OPENOCD=<path>        the openocd binary (default: from PATH), e.g. CubeIDE's
 #   OPENOCD_SCRIPTS=<dir> its scripts folder (openocd reads this variable itself);
@@ -22,7 +25,8 @@
 #                         stlink-dap.cfg for CubeIDE's OpenOCD (its stlink.cfg loops)
 #
 # Needs: curl, sha256sum, cmake >= 3.20, arm-none-eabi-gcc >= 10 (C++20);
-# for flash/results/test also openocd and gdb (arm-none-eabi-gdb or gdb-multiarch).
+# for flash/results/test also openocd and gdb (arm-none-eabi-gdb or gdb-multiarch);
+# python3 to write "Now" (skipped without it).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -40,6 +44,8 @@ EXPECT_STEPS=544
 EXPECT_CHECKSUM=2487227626
 EXPECT_WAKES=473             # main's sleeps: a wrong count means the sleep accounting broke
                              # (e.g. the DBG_SLEEP misfetch after __WFI, ES0431 2.2.7)
+PRINTS=(elevator_phase elevator_cpp kernel_stats_level_14 kernel_stats_level_15
+        is_stack_guard_on stack_guard_fault)   # what results reads, one "name=value" line each
 OPENOCD="${OPENOCD:-openocd}"
 # ENABLE_LOW_POWER=1: ST's stm32g4x.cfg otherwise CLEARS DBGMCU_CR's DBG_SLEEP/STOP/STANDBY
 # on attach, and an attach to the core sleeping in __WFI (most of the run, all of it
@@ -105,32 +111,33 @@ gdb_cmd() {
 results() {
     need "$OPENOCD"
     [ -f "$ELF" ] || die "no $ELF: run ./setup.sh first"
-    local ocd   # GDB runs the pipe through a shell: quote each word
+    local ocd ex=() p   # GDB runs the pipe through a shell: quote each word
     ocd="$(printf '%q ' "$OPENOCD" -c 'gdb_port pipe; log_output /dev/null' "${OPENOCD_ARGS[@]}")"
+    for p in "${PRINTS[@]}"; do ex+=(-ex "echo $p=" -ex "output $p" -ex 'echo \n'); done
     "$(gdb_cmd)" -q -batch -nx "$ELF" \
-        -ex "target extended-remote | $ocd" \
-        -ex "print elevator_phase" \
-        -ex "print elevator_cpp.checksum" \
-        -ex "print kernel_stats_level_14" \
-        -ex "print elevator_cpp" \
-        -ex "print is_stack_guard_on" \
-        -ex "print stack_guard_fault" \
+        -ex "target extended-remote | $ocd" "${ex[@]}" \
         -ex "monitor resume" \
-        -ex "detach" 2>/dev/null | grep '^\$'   # resume: detach through the pipe leaves the core halted
+        -ex "detach" 2>/dev/null | grep -E '^\w+='   # resume: detach through the pipe leaves the core halted
+}
+
+val() {   # val <name> [<field>]: a value from check's $out, the "name=value" lines of results
+    local v; v="$(sed -n "s/^$1=//p" <<<"$out")"
+    if [ -z "${2:-}" ]; then echo "$v"; else grep -o "\b$2 = [0-9]*" <<<"$v" | head -1 | grep -o '[0-9]*$'; fi
 }
 
 check() {   # check the output of results
     local out steps checksum done wakes idle elapsed guard faults
     out="$(results)"
     echo "$out"
-    done="$(sed -n 's/^\$1 = //p' <<<"$out")"         # elevator_phase: 1 = ELEVATOR_PHASE_DONE
-    checksum="$(sed -n 's/^\$2 = //p' <<<"$out")"
-    steps="$(grep -o 'steps = [0-9]*' <<<"$out" | head -1 | grep -o '[0-9]*$')"
-    wakes="$(grep -o 'wakes = [0-9]*' <<<"$out" | grep -o '[0-9]*$')"
-    idle="$(grep -o 'idle_us = [0-9]*' <<<"$out" | grep -o '[0-9]*$')"
-    elapsed="$(grep -o 'elapsed_us = [0-9]*' <<<"$out" | grep -o '[0-9]*$')"
-    guard="$(sed -n 's/^\$5 = //p' <<<"$out")"                              # is_stack_guard_on
-    faults="$(sed -n 's/^\$6 = .*count = \([0-9]*\).*/\1/p' <<<"$out")"     # stack_guard_fault.count
+    printf '%s\n' "$out" > "$BUILD/results.txt"
+    done="$(val elevator_phase)"                  # 1 = ELEVATOR_PHASE_DONE
+    checksum="$(val elevator_cpp checksum)"
+    steps="$(val kernel_stats_level_14 steps)"
+    wakes="$(val elevator_cpp wakes)"             # main's sleeps, not a level's runs
+    idle="$(val elevator_cpp idle_us)"
+    elapsed="$(val elevator_cpp elapsed_us)"
+    guard="$(val is_stack_guard_on)"
+    faults="$(val stack_guard_fault count)"
     if [ "$done" = 1 ] && [ "$steps" = "$EXPECT_STEPS" ] && [ "$checksum" = "$EXPECT_CHECKSUM" ] \
        && [ "$wakes" = "$EXPECT_WAKES" ] && [ -n "$idle" ] && [ -n "$elapsed" ] && [ "$idle" -le "$elapsed" ] \
        && [ "$guard" = 1 ] && [ "$faults" = 0 ]; then
@@ -143,13 +150,30 @@ check() {   # check the output of results
     fi
 }
 
+now() {   # the bare build's column of knuth_kernel/RESULTS.md "Now", from check's results
+    if [ "${STATS:-0}" = 1 ]; then echo "Now: not written, STATS=1 is not the build it holds"; return; fi
+    command -v python3 >/dev/null || { echo "Now: not written, needs python3"; return; }
+    python3 "$HERE/../../tools/results_now.py" bare "$ELF" < "$BUILD/results.txt"
+}
+
+# CMake keeps the compiler build/ was first configured with, whatever TOOLCHAIN_DIR says later:
+# unset, take build/'s (so GDB matches too); another one, start build/ over first
+if [ -f "$BUILD/CMakeCache.txt" ] && [ "${1:-all}" != clean ]; then
+    configured="$(sed -n 's/^TOOLCHAIN_DIR:PATH=//p' "$BUILD/CMakeCache.txt")"
+    if [ -z "${TOOLCHAIN_DIR+set}" ]; then
+        TOOLCHAIN_DIR="$configured"
+    elif [ "${TOOLCHAIN_DIR%/}" != "${configured%/}" ]; then
+        die "build/ is configured with TOOLCHAIN_DIR='$configured'; ./setup.sh clean first to change the compiler"
+    fi
+fi
+
 case "${1:-all}" in
     all)     fetch; build ;;
     fetch)   fetch ;;
     build)   build ;;
     flash)   build; flash ;;
     results) results ;;
-    test)    build; flash; say "the run (12 s)"; sleep 12; say "results"; check ;;
+    test)    build; flash; say "the run (12 s)"; sleep 12; say "results"; check; say "Now"; now ;;
     clean)   rm -rf "$BUILD" ;;
-    *)       sed -n '2,20p' "$0"; exit 1 ;;
+    *)       sed -n '2,25p' "$0"; exit 1 ;;
 esac

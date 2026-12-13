@@ -72,7 +72,7 @@ static void __attribute__((noinline)) elevator_finish(void)
   volatile uint32_t idle_us = elevator_cpp.idle_us;
   volatile uint32_t idle_permille = elapsed_us ? (uint32_t)((uint64_t)idle_us * 1000u / elapsed_us) : 0;
   volatile uint32_t wakes = elevator_cpp.wakes;
-  volatile uint32_t stack_used = elevator_cpp.stack_used;            /* 220 of 896 bytes with the two levels (228 with one) */
+  volatile uint32_t stack_used = elevator_cpp.stack_used;            /* bytes of the 896: knuth_kernel/RESULTS.md */
   volatile uint32_t awake_us = elapsed_us - idle_us;
 
   /* Misuse a release build refuses silently: both must be 0 */

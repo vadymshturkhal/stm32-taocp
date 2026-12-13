@@ -224,6 +224,8 @@ int main(void)
     elevator_dwt_overhead = end - start;
   }
 
+  HAL_Tick_From_TIM2();             /* HAL_GetTick() from TIM2, SysTick off: no 1 ms wake-ups */
+
   elevator_start_cpp();
 
   while (1)

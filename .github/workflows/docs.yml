@@ -1,0 +1,28 @@
+name: Docs
+
+# The docs' one rule for numbers: a current one (knuth_kernel/RESULTS.md, between the
+# <!-- now --> markers) lives only there, and the other docs link to it. This fails
+# when one of those numbers appears in another doc's current text. Dated text
+# (a paragraph or a section under a heading with a date) is history and doesn't count.
+
+on:
+  push:
+    paths:
+      - '**.md'
+      - 'tools/**'
+      - '.github/workflows/docs.yml'
+  pull_request:
+    paths:
+      - '**.md'
+      - 'tools/**'
+      - '.github/workflows/docs.yml'
+  workflow_dispatch:
+
+jobs:
+  now:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: The current numbers only in knuth_kernel/RESULTS.md
+        run: python3 tools/doc_inventory.py --check-now
