@@ -16,6 +16,22 @@
 
 I planned to go through TAOCP in Python, until I saw that Knuth writes his programs in the MIX language and uses cycle counting methodology. I had two choices: to give up or to go further. Unexpectedly, I went further and bought a NUCLEO-G431RB board to test TAOCP's concepts on real hardware. This repository holds my results and my answer to the question: *can the concepts from The Art of Computer Programming be used on real hardware?*
 
+The repository now also includes:
+
+- An MPU-based [stack overflow guard](firmware/kernel_elevator#the-stack-guard).
+- Low-power sleep: the CPU sleeps in `__WFI` between deadlines with SysTick off (HAL's tick comes from TIM2), and [`kernel_port_sleep()`](knuth_kernel/port/stm32g4/SCHEME.md#every-name-in-the-scheme) runs from SRAM to avoid a G431 erratum (ES0431 §2.2.7: an instruction skipped after the wake).
+- Hot code in the CCM SRAM: the handlers and the steps placed there by linker sections ([`kernel_hot.hpp`](knuth_kernel/port/stm32g4/kernel_hot.hpp), [measured](knuth_kernel/RESULTS.md#history)).
+- Custom storage allocation: Knuth's AVAIL-list [storage pool](knuth_kernel#storagepool-storage_poolhpp) (§2.2.3).
+- Atomic communication between interrupt contexts: the kernel's [operation stack](knuth_kernel/port/stm32g4/SCHEME_EVENTS.md#the-operation-stack).
+- DMA-based UART transmission ([`uart_tx.cpp`](pi_mcu_protocol/uart_tx.cpp)).
+- A software watchdog on the UART TX: the [TX timeout node](knuth_kernel/port/stm32g4/SCHEME_EVENTS.md#the-second-user-the-tx-timeout) on the low-priority level.
+- A circular-buffer subsystem: Knuth's [circle of buffers](knuth_kernel#circleofbuffers-circle_of_buffershpp) (§1.4.4).
+- A [Raspberry Pi–STM32 communication protocol](pi_mcu_protocol).
+- C++20 firmware, with its code tested on the PC as C++23.
+- Compile-time checks: a [template per priority level](knuth_kernel/port/stm32g4/SCHEME.md), and the [trace's format string](firmware/kernel_elevator#the-traces-formatter) checked at compile time.
+- Automated CI builds and sanitizer testing (the badges above).
+- Golden-trace testing: CI diffs the C, C++, C-style C++ and Python ports against [golden traces](elevator/measurements), and the board's trace matches the PC's byte for byte.
+
 ## Hardware and tools
 
 | What | Used |

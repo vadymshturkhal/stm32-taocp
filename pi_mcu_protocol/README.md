@@ -16,7 +16,7 @@ unseal(line) ◄─── UART ────  DMA <- RingBuffer (TX) <- seal(buf,
 
 | What                      | Version                                          |
 |---------------------------|--------------------------------------------------|
-| C++ standard              | **C++23** (`-std=c++23`)                         |
+| C++ standard              | **C++23** on the PC (`-std=c++23`); **C++20** in the board builds (`-std=c++20`, CubeIDE's `-std=gnu++20`) |
 | PC compiler               | `g++-14` (GCC 14.3)                              |
 | MCU compiler              | `arm-none-eabi-g++` 14.3.1 (GNU Tools for STM32, in STM32CubeIDE) |
 | Python                    | 3.10 or newer (uses `str \| None`)               |
@@ -25,7 +25,8 @@ Why C++23 and GCC 14:
 
 - `std::span` (C++20) and `std::string_view` pass a pointer and a length as one
   object, with no copy.
-- `std::string_view::contains` (C++23) is used in `unseal`.
+- `std::string_view::contains` (C++23) is used in `unseal`. `seal.hpp` is in no board
+  build yet; taking it there means C++23 on the MCU too.
 - `<print>` (`std::println`) is used by the PC tests and needs GCC 14. It stays
   out of the firmware because it adds tens of KB of flash.
 

@@ -389,8 +389,9 @@ are as fast as one. The numbers, now and after each change: [RESULTS.md](RESULTS
 
 ## Language and tools
 
-The same as [pi_mcu_protocol](../pi_mcu_protocol): C++23 with `g++-14` on the PC,
-`arm-none-eabi-g++` 14.3.1 for the MCU. Code that runs on the MCU uses the heap
+The same as [pi_mcu_protocol](../pi_mcu_protocol): C++23 with `g++-14` on the PC; the
+board builds compile it as C++20 (`arm-none-eabi-g++` 14.3.1 in CubeIDE, GCC 10 or newer
+for the [bare build](../firmware/kernel_elevator)). Code that runs on the MCU uses the heap
 only once, at startup (the `StoragePool` constructor), no exceptions, no RTTI, and every
 function is `noexcept`.
 
