@@ -35,9 +35,15 @@ public:
         list_of(node)->hold(node, now);
     }
 
-    void hold(WaitNode& node, std::uint32_t now, std::uint32_t delay) noexcept 
+    void hold(WaitNode& node, std::uint32_t now, std::uint32_t delay) noexcept
     {
         list_of(node)->hold(node, now, delay);
+    }
+
+    /* Schedule node to run at deadline, an absolute time; one already past is due at once */
+    void hold_until(WaitNode& node, std::uint32_t deadline) noexcept
+    {
+        list_of(node)->hold_until(node, deadline);
     }
 
     void holdc(WaitNode& node, std::uint32_t now, std::uint32_t delay, WaitNode::NextInst next_inst) noexcept 
