@@ -32,6 +32,7 @@ knuth_kernel/tests/*
 knuth_kernel/**/*.o
 knuth_kernel/**/a.out
 knuth_primes_kernel/
+elevator/asm_embedded_kernel/
 
 # CMake build folders (VS Code CMake Tools, setup.sh)
 build/
