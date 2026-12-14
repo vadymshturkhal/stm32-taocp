@@ -120,6 +120,39 @@ Not yet traced to a commit:
   220 → 208 bytes; cycles per step 153 → 152. Between them: the operation stack
   (2026-12-10) and the per-level `wakes` (2026-12-13). The 2026-12-13 side is gcc 10.3.1;
   the 2026-12-02 compiler wasn't recorded.
-- **Kernel-Elevator, trace off, the same day:** `busy_cycles` 80,241 → 80,407 and awake
-  1,054 → 1,080 µs, after `main.c` gained the per-level numbers and `stack_used`. The bare
-  build on the same gcc 14.3.1 gives 80,241 (2026-12-13), with the same elevator code.
+- **Kernel-Elevator, trace off, the awake part:** awake 1,054 → 1,080 µs on 2026-12-13,
+  after `main.c` gained the per-level numbers and `stack_used`. The code layout below
+  accounts for only 1 µs of it.
+
+Explained (2026-12-13):
+
+- **Kernel-Elevator against the bare build, trace off:** `busy_cycles` 80,407 against
+  80,241, with the same gcc 14.3.1 and the same elevator code: 166 cycles over the 544
+  steps, 0.3 a step. Kernel-Elevator also gave 80,241 until `main.c` gained the per-level
+  numbers and `stack_used`. The cause is code layout. The steps in CCM are the same size
+  in both builds, but Kernel-Elevator compiles `main.c` with LTO too, and its globals move
+  the kernel's data. In `CORDIC_IRQHandler` (level 14's loop, with `kernel.step` inlined)
+  that gives other offsets, one more `add.w`, and two branch targets 2 bytes off word
+  alignment. With every branch target aligned, the two builds give the same
+  `busy_cycles`:
+
+  | alignment | flags | bare build | Kernel-Elevator | cycles a step | longest step |
+  |---|---|---:|---:|---:|---:|
+  | compiler default | none | 80,241 | 80,407 | 148 | 380 / 381 |
+  | 4 | `-falign-labels=4 -falign-jumps=4 -falign-loops=4` | 81,909 | 81,909 | 151 | 380 |
+  | 8 | `-falign-labels=8 -falign-jumps=8 -falign-loops=8` | 83,125 | 83,125 | 153 | 386 |
+  | 16 | `-falign-labels=16 -falign-jumps=16 -falign-loops=16` | 88,235 | 88,235 | 162 | 400 |
+
+  Left at the compiler's. CCM has no wait states and the core fetches 4 bytes at a time,
+  so wider alignment can't save a fetch; it only adds NOPs that run on the paths falling
+  into a label.
+- **The setup on gcc 14.3.1, bare build:** `start_cycles` 4,702 → 14,914 with the compiler
+  switch. The setup mostly clears memory: the pool's 32 nodes (`T()`, a 52-byte `memset`
+  each) and five 44-byte `memset`s, about 1.9 KB, from the same 12 call sites on both
+  compilers. `--specs=nano.specs` links `libc_nano.a`, which CubeIDE's toolchain builds for
+  size: its `memset` stores one byte per loop (16 bytes of code), while gcc 10.3.1's
+  (Ubuntu's) stores words (164 bytes). At about 5 cycles a byte, that is about 10,000
+  cycles: the difference, worked out from the code, not timed alone. The same toolchain's
+  full `libc.a` has the word version (`memset` 156 bytes, `memcpy` 308 against 28). Left
+  as it is. The setup runs once, before Knuth's time 0, and level 14 calls nothing in
+  flash, so the steps never use the library's `memset`.
