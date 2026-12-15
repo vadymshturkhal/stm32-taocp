@@ -11,7 +11,7 @@ labels: enhancement
 **Why:**
 <!-- What it proves or what it unblocks -->
 
-**Builds:** <!-- PC / bare build / Kernel-Elevator; TRACE on/off -->
+**Builds:** <!-- PC / bare metal -->
 
 **Done when:**
 - [ ] For 66 users: 544 steps, checksum 2487227626, wakes as expected
