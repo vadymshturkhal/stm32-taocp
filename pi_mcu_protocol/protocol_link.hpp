@@ -60,7 +60,7 @@ private:
     // UART_TX_Begin, write, seal in place
     bool send(Msg type, std::span<const std::uint32_t> fields, std::string_view text = {}) noexcept;
 
-    WakeNode node_{&Link::boot,0};
+    WakeNode node_{&ProtocolLink::boot,0};
     LineReader<LINE_SIZE> reader_;
     std::uint32_t last_heard_ = 0;
     std::uint32_t ack_ = 0;
