@@ -29,8 +29,12 @@
 #error "UART_TX_LEVEL (main.h): the kernel level that runs the TX timeout"
 #endif
 
+/* Lines the circle holds; main.h may set its own */
+#ifndef UART_TX_BUFFERS
+#define UART_TX_BUFFERS 3
+#endif
+
 static constexpr std::uint32_t TIMEOUT_US = 20'000;  // 20 ms; a full line takes 3.3 ms at 921,600 baud
-static constexpr std::uint32_t BUFFERS_QUANTITY = 3;
 
 /*
  * Called from the TX interrupt after a line is freed (complete or error).
@@ -50,10 +54,13 @@ static_assert(UART_TX_LINE_SIZE <= UINT16_MAX, "HAL takes a 16-bit length");
 /*
  * The link's TX: one producer (begin, commit, send) on its level, the TX interrupt
  * (on_complete, on_error) at priority 0, and the timeout (TxNode's step) on
- * UART_TX_LEVEL.
+ * UART_TX_LEVEL. N: the lines the circle holds.
  */
+template <std::size_t N>
 class UartTx
 {
+    static_assert(N >= 1, "UartTx needs at least one buffer");
+
 public:
     char* begin() noexcept;
     int commit(std::size_t len) noexcept;
@@ -68,7 +75,7 @@ public:
 
 private:
     void start() noexcept;
-    CircleOfBuffers<TxLine, BUFFERS_QUANTITY> circle_;
+    CircleOfBuffers<TxLine, N> circle_;
     std::uint32_t dropped_ = 0;  // producer only
 
     /*
@@ -115,7 +122,7 @@ private:
     std::atomic<bool> watching_{false};       // posted or held: see above
 };
 
-constinit UartTx tx;
+constinit UartTx<UART_TX_BUFFERS> tx;
 constinit TxNode tx_node{&TxNode::step, 0};
 
 #if LINK_OVER_STLINK
@@ -143,7 +150,8 @@ DMA_HandleTypeDef hdma_link_tx;    // LPUART1 TX on DMA1 channel 2
  * If it happens, the line stays first and the next Commit or completion retries it;
  * the node finds the TX idle at its deadline and stops.
  */
-void UartTx::start() noexcept
+template <std::size_t N>
+void UartTx<N>::start() noexcept
 {
     if (TxLine* buffer = circle_.start_operation())
     {
@@ -197,7 +205,8 @@ extern "C" void DMA1_Channel2_IRQHandler(void)
 }
 #endif
 
-char* UartTx::begin() noexcept
+template <std::size_t N>
+char* UartTx<N>::begin() noexcept
 {
     TxLine* buffer = circle_.assign();
     return buffer == nullptr ? nullptr : reinterpret_cast<char*>(buffer->data);
@@ -206,7 +215,8 @@ char* UartTx::begin() noexcept
 /*
  * Needs its own length check for UART_TX_Commit callers.
  */
-int UartTx::commit(std::size_t len) noexcept
+template <std::size_t N>
+int UartTx<N>::commit(std::size_t len) noexcept
 {
     TxLine* buffer = circle_.yellow();
     if (buffer == nullptr) return UART_TX_NOT_BEGUN;                     // Commit twice, or without Begin
@@ -217,7 +227,8 @@ int UartTx::commit(std::size_t len) noexcept
     return UART_TX_OK;
 }
 
-int UartTx::send(const char* data, std::size_t len) noexcept
+template <std::size_t N>
+int UartTx<N>::send(const char* data, std::size_t len) noexcept
 {
     if (len == 0 || len > UART_TX_LINE_SIZE) return UART_TX_BAD_LENGTH;
 
@@ -232,7 +243,8 @@ int UartTx::send(const char* data, std::size_t len) noexcept
     return commit(len);
 }
 
-void UartTx::on_complete() noexcept
+template <std::size_t N>
+void UartTx<N>::on_complete() noexcept
 {
     circle_.operation_is_completed();
     start();
@@ -246,7 +258,8 @@ void UartTx::on_complete() noexcept
  * Keep the line, and count it. 
  * With no line in flight, operation_is_completed() refuses and counts instead.
  */
-void UartTx::on_error() noexcept
+template <std::size_t N>
+void UartTx<N>::on_error() noexcept
 {
     if (LINK_HUART->gState != HAL_UART_STATE_READY)
     {
@@ -257,22 +270,26 @@ void UartTx::on_error() noexcept
     on_complete();
 }
 
-std::uint32_t UartTx::dropped() const noexcept
+template <std::size_t N>
+std::uint32_t UartTx<N>::dropped() const noexcept
 {
     return dropped_;
 }
 
-std::uint32_t UartTx::hal_refused() const noexcept
+template <std::size_t N>
+std::uint32_t UartTx<N>::hal_refused() const noexcept
 { 
     return hal_refused_.load(std::memory_order_relaxed); 
 }
 
-std::uint32_t UartTx::errors_ignored() const noexcept
+template <std::size_t N>
+std::uint32_t UartTx<N>::errors_ignored() const noexcept
 {
     return errors_ignored_.load(std::memory_order_relaxed);
 }
 
-std::uint32_t UartTx::timeouts() const noexcept
+template <std::size_t N>
+std::uint32_t UartTx<N>::timeouts() const noexcept
 {
     return timeouts_.load(std::memory_order_relaxed);
 }
@@ -296,7 +313,8 @@ std::uint32_t UartTx::timeouts() const noexcept
  * at most 3.3 ms, or never ends). With RTS/CTS, test progress instead: abort only if the
  * DMA's remaining count (CNDTR) hasn't moved since the last deadline.
  */
-void UartTx::timeout(std::uint32_t now) noexcept
+template <std::size_t N>
+void UartTx<N>::timeout(std::uint32_t now) noexcept
 {
     bool aborted = false;
     const std::uint32_t primask = __get_PRIMASK();
