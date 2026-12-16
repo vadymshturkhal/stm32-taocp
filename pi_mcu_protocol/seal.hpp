@@ -62,7 +62,7 @@ inline constexpr std::size_t SEAL_SIZE = STAR_CRC_SIZE + 2;
     const std::string_view crc = line.substr(line.size() - CRC_SIZE);
 
     // Forbid "\r" and "\n" in the body
-    if (body.contains('\r') || body.contains('\n')) return std::nullopt;
+    if (body.find_first_of("\r\n") != std::string_view::npos) return std::nullopt;
 
     // Check crc
     const auto hex = crc_to_hex(crc16(body));
