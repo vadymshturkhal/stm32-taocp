@@ -19,6 +19,13 @@ Small changes:
 - A1 and B2 return nullptr
 - A3 moved to RELEASE for returning the same yellow slot every time until next RELEASE
 - Assert in RELEASE and start_operation() and operation_is_completed()
+
+Levels (a level = a preemption priority; interrupts at one priority are one level):
+the producer side (assign, release) from ONE level, the consumer side (start_operation,
+cancel_operation, operation_is_completed) from ONE level; the two may differ. yellow_,
+NEXTG and NEXTR are plain, and start_operation() loads DEVICE_BUFFER and then stores it.
+A second level on a side corrupts the circle silently, unless an argument of its own
+makes it safe: README.md, "Across priority levels".
 */
 template <typename T, std::size_t N>
 class CircleOfBuffers {

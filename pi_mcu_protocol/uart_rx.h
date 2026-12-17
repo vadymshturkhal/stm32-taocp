@@ -1,18 +1,50 @@
-/* uart_rx.h - bytes received on LPUART1 (BSP COM1), one interrupt per byte */
+/* uart_rx.h - lines received on the link UART (LINK_HUART in main.h), one interrupt per byte */
 #ifndef UART_RX_H
 #define UART_RX_H
 
+#include <stddef.h>
 #include <stdint.h>
 
-#define UART_RX_BUF_SIZE 512        /* ring buffer: holds UART_RX_BUF_SIZE - 1 bytes */
+#ifdef __cplusplus
+extern "C" {
+#endif
 
-/* Call once after BSP_COM_Init(). Enables the LPUART1 interrupt and starts receiving. */
+/* The longest line kept, '\r' and the "*XXXX" seal included ('\n' is not stored). */
+#define UART_RX_LINE_SIZE 64
+
+/* Call once after BSP_COM_Init() / MX_USART1_UART_Init(). Starts receiving. */
 void UART_RX_Init(void);
 
-/* Take the next received byte. Returns 1 if *byte was set, 0 if nothing is waiting. */
-int UART_RX_Read(uint8_t *byte);
+/*
+ * Called from the RX interrupt each time a line is complete. Weak and empty here;
+ * the reader defines it to wake itself.
+ */
+void UART_RX_OnLine(void);
 
-/* Bytes lost so far: the buffer was full, or the UART overran. */
+/*
+ * The oldest complete line, without its '\n' (a '\r' before it stays), or NULL if none.
+ * *len gets its length (1...UART_RX_LINE_SIZE). The line stays valid until
+ * UART_RX_Done(). One line at a time: a second Take before Done returns NULL.
+ * Take and Done: from ONE level only (one reader). A reader on a second level could
+ * get the same line twice. See knuth_kernel/README.md, "Across priority levels".
+ */
+const char* UART_RX_Take(size_t *len);
+
+/* Give back the line UART_RX_Take() gave. Without a Take it does nothing (counted, see below). */
+void UART_RX_Done(void);
+
+/*
+ * Lines lost so far: longer than UART_RX_LINE_SIZE, all lines full, or damaged by an
+ * overrun. Each is skipped up to its '\n'. Lines damaged by noise, framing or parity
+ * errors are still delivered: their seal rejects them.
+ */
 uint32_t UART_RX_Dropped(void);
+
+/* Done without a Take: 0 in a correct program. */
+uint32_t UART_RX_Refused(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* UART_RX_H */

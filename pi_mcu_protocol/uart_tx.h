@@ -20,6 +20,13 @@ void UART_TX_OnLineDone(void);
 /* Call once after BSP_COM_Init() / MX_USART1_UART_Init(), before the first send. */
 void UART_TX_Init(void);
 
+/*
+ * UART_TX_Send(), UART_TX_Begin() and UART_TX_Commit(): from ONE level only (every
+ * caller on the same kernel level), never from an interrupt or main. A caller on a
+ * second level gets the same buffer as a line being built and corrupts it silently.
+ * See knuth_kernel/README.md, "Across priority levels".
+ */
+
 /* What UART_TX_Send() and UART_TX_Commit() return. */
 enum { UART_TX_OK = 0, UART_TX_BAD_LENGTH = 1, UART_TX_FULL = 2, UART_TX_NOT_BEGUN = 3 };
 
