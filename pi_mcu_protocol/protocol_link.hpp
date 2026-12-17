@@ -5,7 +5,6 @@
 #include <string_view>
 #include <span>
 #include "wait_list.hpp"
-#include "line_reader.hpp"
 
 // Without default numbers it will init SYN,ACK...BEAT with 0,1..7
 enum class Msg : std::uint8_t 
@@ -26,8 +25,6 @@ struct Message { Msg type; std::string_view rest; };
 class ProtocolLink
 {
 public:
-    static constexpr std::size_t LINE_SIZE = 64;
-
     // attach node to UART_TX_LEVEL + kernel.start, before kernel_port_start
     void init(std::uint32_t now) noexcept;
 
@@ -45,7 +42,7 @@ private:
     static void established(WaitNode&, std::uint32_t now) noexcept;
     static void last_ack(WaitNode&, std::uint32_t now) noexcept;
 
-    // Input: one line per run
+    // next_message will skip bad lines in a loop
     std::optional<Message> next_message(std::uint32_t now) noexcept;
     void go(WaitNode::NextInst state, std::uint32_t now) noexcept;
     void wait(std::uint32_t now) noexcept;
@@ -61,13 +58,14 @@ private:
     bool send(Msg type, std::span<const std::uint32_t> fields, std::string_view text = {}) noexcept;
 
     WakeNode node_{&ProtocolLink::boot,0};
-    LineReader<LINE_SIZE> reader_;
     std::uint32_t last_heard_ = 0;
     std::uint32_t ack_ = 0;
     std::uint32_t bad_ = 0;
     std::uint32_t tx_refused_ = 0;
 
-    // Check to UXTH
+    // Check uint16_t to UXTH
     std::uint16_t rx_expected_ = 0;
     std::uint16_t tx_seq_ = 0;
+
+    static constexpr std::uint32_t TIMEOUT_US = 4'000'000;
 };
