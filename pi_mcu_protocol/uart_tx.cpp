@@ -12,7 +12,8 @@
  * LINK_OVER_STLINK (main.h) picks the UART:
  *   1: LPUART1. CubeMX knows nothing about its DMA, so UART_TX_Init() sets up
  *      DMA1 channel 2 and this file supplies DMA1_Channel2_IRQHandler().
- *      (Channel 1 belongs to USART1 in CubeMX.)
+ *      (Channel 1 belongs to USART1 in CubeMX.) UART_LINK_Init() (uart_link.cpp)
+ *      turns on its interrupt and the UART's, which runs the completion.
  *   0: USART1. CubeMX sets up its DMA (hdma_usart1_tx, DMA1 channel 1), links
  *      it to huart1 and generates DMA1_Channel1_IRQHandler().
  */
@@ -53,7 +54,7 @@ static_assert(UART_TX_LINE_SIZE <= UINT16_MAX, "HAL takes a 16-bit length");
 
 /*
  * The link's TX: one producer (begin, commit, send) on its level, the TX interrupt
- * (on_complete, on_error) at priority 0, and the timeout (TxNode's step) on
+ * (on_complete, on_error) at UART_LINK_PRIORITY (0), and the timeout (TxNode's step) on
  * UART_TX_LEVEL. N: the lines the circle holds.
  */
 template <std::size_t N>
@@ -134,7 +135,7 @@ DMA_HandleTypeDef hdma_link_tx;    // LPUART1 TX on DMA1 channel 2
  * Start DMA on the oldest red line if the device is idle.
  *
  * Called from commit() (the producer's level) and from the TX interrupt
- * (on_complete, on_error; priority 0). start_operation() is a load of
+ * (on_complete, on_error; UART_LINK_PRIORITY, 0). start_operation() is a load of
  * DEVICE_BUFFER, then a store, not one atomic step, and that is still safe: the
  * interrupt runs only while a line is in flight, so DEVICE_BUFFER is already set and the
  * producer's start_operation() returns nullptr; when DEVICE_BUFFER is empty no transfer
@@ -192,10 +193,8 @@ void UART_TX_Init(void)
 
     /* Tell the UART driver which DMA channel to use for sending */
     __HAL_LINKDMA(LINK_HUART, hdmatx, hdma_link_tx);
-
-    HAL_NVIC_SetPriority(DMA1_Channel2_IRQn, 0, 0);
-    HAL_NVIC_EnableIRQ(DMA1_Channel2_IRQn);
 #endif
+    /* The interrupts: UART_LINK_Init() */
 }
 
 #if LINK_OVER_STLINK

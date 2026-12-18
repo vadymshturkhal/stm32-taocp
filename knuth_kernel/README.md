@@ -333,7 +333,8 @@ if (TxLine* b = tx.assign()) {               // producer: main
 - **One producer, one consumer.** `NEXTG` and `NEXTR` are plain: each side
   writes only its own. `n`, the red buffers, is the one variable both change, so
   it is an atomic read-modify-write; the producer's `release` orders the buffer's
-  contents before `n`.
+  contents before `n`. Each side must stay on one priority level:
+  see [Across priority levels](#across-priority-levels).
 - **The circle knows the device.** `n` also counts the buffer being sent, so
   `start_operation()` alone would give the same buffer twice. `DEVICE_BUFFER`
   remembers it, and a second start gets `nullptr`. On the MCU the consumer runs
@@ -356,6 +357,49 @@ whose DMA never completes is aborted after 20 ms by the TX timeout, a node on le
 Measured when the circle came (October 2026, one kernel level, 4 users at 921 600
 baud): max lateness 6 µs, against 604 µs with `printf` inside the steps and 4 µs with
 no trace, and the trace matches the PC's byte for byte.
+
+### Across priority levels
+
+A level here is a preemption priority. Code on one level never preempts itself, and two
+interrupts at the same priority never preempt each other, so they count as one level.
+
+**The rule: all producers on one level, all consumers on one level.** The two sides may
+be on different levels; `n`'s atomics are there for that (the trace: steps on level 14,
+the drain on level 15). Each side's own state is plain: `yellow_` and `NEXTG` for the
+producer, `NEXTR` for the consumer, and `start_operation()` loads `DEVICE_BUFFER` and then
+stores it, in two steps.
+
+**What breaks it**, silently, with nothing counted:
+- **A second producer level.** Level 14 preempts level 15 between `assign()` and
+  `release()`. Its `assign()` returns the same yellow buffer, and both write into it.
+- **A second consumer level** that can preempt `start_operation()` between its load and
+  its store. Both callers get the same buffer.
+
+**Three safe ways to use one side from more than one level:**
+1. **The buffer in the device decides.** A context may call `start_operation()` only
+   where no other caller can run until it returns, and only the context that got the
+   buffer calls `operation_is_completed()`. Something outside the circle must guarantee
+   this, and the argument belongs next to the code. The UART TX's consumer runs in three
+   places: Commit's level, the TX interrupt and the timeout. The hardware gives the
+   guarantee: the interrupt comes only while a buffer is in the device, and meanwhile the
+   other callers get `nullptr` (`UartTx::start` in
+   [`uart_tx.cpp`](../pi_mcu_protocol/uart_tx.cpp)).
+2. **Masking.** The caller masks the other levels (PRIMASK, or BASEPRI up to the highest
+   of them) around its calls, as the TX timeout does around its abort. Only for short
+   sections: never around a buffer being filled in place, since that would stop the
+   kernel levels for as long as the filling takes.
+3. **Posting.** Other levels never touch the circle. They post a request to a node of the
+   owner's level, as `Kernel::add_operation` does, and the owner makes the calls. Each
+   poster needs a buffer of its own until the owner copies it, the copy costs once, and
+   the posted stack is LIFO, so the owner reverses it. Planned for the TX, not written yet.
+
+The UART RX ([`uart_rx.cpp`](../pi_mcu_protocol/uart_rx.cpp)) keeps to the plain rule.
+Its producer is the RX interrupt. Its `on_error` can also run in the TX DMA interrupt,
+which has the same priority, so both count as one level. Its consumer is one reader on
+one level. Nothing outside it orders two readers the way the TX's device does, so a
+second reader level would need masking or posting. Every caller of the UART's two
+circles, by level:
+[who calls RX and TX](../pi_mcu_protocol/README.md#the-uart-on-the-board-who-calls-rx-and-tx).
 
 ## On the board: two kernel levels
 

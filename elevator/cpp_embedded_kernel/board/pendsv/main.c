@@ -23,6 +23,7 @@
 /* USER CODE BEGIN Includes */
 #include "uart_tx.h"
 #include "uart_rx.h"
+#include "uart_link.h"
 #include "link.h"
 #include "elevator_cpp/start_cpp_elevator_simulation.h"
 #include "kernel_port.hpp"
@@ -211,6 +212,7 @@ int main(void)
 
   UART_TX_Init();                   /* DMA sending */
   UART_RX_Init();                   /* interrupt receiving */
+  UART_LINK_Init();                 /* both interrupts on: last */
   Link_Init();                      /* sends RST, starts the protocol */
 
   /* The C++ elevator beside the link, in real time: kernel level 14 runs it at

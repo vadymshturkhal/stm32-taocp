@@ -58,6 +58,10 @@ check every `[]` index. It is a debugging flag only, so don't use it on the MCU.
 | `seal.hpp`              | `seal()` / `unseal()` in C++                                   |
 | `ring_buffer.hpp`       | `RingBuffer<M>`: lock-free byte queue, one writer and one reader |
 | `line_reader.hpp`       | `LineReader<N>`: received bytes → complete lines               |
+| `uart_tx.h` / `uart_tx.cpp` | the board's transmit: `UartTx<N>`, lines on a circle of buffers, each sent whole by DMA |
+| `uart_rx.h` / `uart_rx.cpp` | the board's receive: `UartRx<N>`, one interrupt per byte, into a circle of whole lines |
+| `uart_link.h` / `uart_link.cpp` | what both directions share: the UART's interrupt handler, `HAL_UART_ErrorCallback`, and `UART_LINK_Init` (both interrupts at one priority) |
+| `protocol_link.hpp` / `protocol_link.cpp` | the link on the kernel: one node whose step is its state (in progress) |
 | [`../knuth_kernel/wait_list.hpp`](../knuth_kernel/wait_list.hpp) | the timers: the Knuth kernel's `WaitList` (not in this folder, see [Timers](#timers-the-knuth-kernels-waitlist)) |
 | `tests/`                | the tests, see [Running the tests](#running-the-tests)        |
 
@@ -254,6 +258,41 @@ while (rx.pop(byte)) {
     }
 }
 ```
+
+## The UART on the board: who calls RX and TX
+
+`uart_tx.cpp` and `uart_rx.cpp` each keep a
+[circle of buffers](../knuth_kernel#circleofbuffers-circle_of_buffershpp) of whole lines.
+TX lines go out by DMA; RX lines are filled by the receive interrupt. A circle is correct
+only while each of its sides stays on one priority level
+([Across priority levels](../knuth_kernel/README.md#across-priority-levels)). Every
+caller, by where it runs:
+
+| Where it runs | TX producer (`Begin`/`Commit`) | TX consumer (`start`, completion) | RX producer (`on_byte`, `on_error`) | RX consumer (`Take`/`Done`) | Other |
+|---|---|---|---|---|---|
+| `main` (thread mode, before and after the kernel starts) | — | — | — | — | `UART_TX_Init`, `UART_RX_Init`, then `UART_LINK_Init` (the interrupts on, last); reads the counters (`UART_TX_Timeouts`, `UART_TX_Dropped`: atomics) |
+| Level 14 (the elevator) | — | — | — | — | — |
+| Level 15 (PendSV) | the trace drain (TRACE builds); `ProtocolLink::send` | `start()` from `Commit`; the TX timeout, with interrupts masked | — | `ProtocolLink` (planned) | `UART_TX_OnLineDone`, from the timeout |
+| `UART_LINK_PRIORITY` (0): the UART interrupt | — | transmit complete → `on_complete` → `start()` | every byte; the receiver's errors | — | `UART_TX_OnLineDone` wakes the drain; `UART_RX_OnLine` wakes the link (planned) |
+| `UART_LINK_PRIORITY` (0): the TX DMA interrupt | — | a DMA error → `on_error` | `on_error`, if `ErrorCode` still holds a receiver error | — | `UART_TX_OnLineDone` |
+
+Level 14 never touches either circle. The elevator writes only the trace's own circle,
+and the drain on level 15 copies the trace into the TX.
+
+Each side, one level:
+- **TX producer:** level 15 only. The drain and the link share it safely, because a
+  level runs one step at a time.
+- **TX consumer:** three places (level 15, the UART interrupt, the DMA interrupt). It is
+  safe because of the argument in `UartTx::start`: whoever sets `DEVICE_BUFFER` owns the
+  consumer side until the line completes, and the timeout masks interrupts.
+- **RX producer:** two interrupts, both at `UART_LINK_PRIORITY`, set in one place
+  (`UART_LINK_Init`). Neither preempts the other, so they count as one level.
+- **RX consumer:** one reader on level 15, the link.
+
+Everything that crosses levels goes through the kernel's wake, never through a circle:
+- **A TX line is done → the drain:** `UART_TX_OnLineDone` → `kernel_wake<15>(drain_node)`.
+- **An RX line is complete → the link:** `UART_RX_OnLine` → a wake posted to the link's
+  node (planned).
 
 ## Timers: the Knuth kernel's WaitList
 

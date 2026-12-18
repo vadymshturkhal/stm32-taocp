@@ -23,6 +23,7 @@
 /* USER CODE BEGIN Includes */
 #include "uart_tx.h"
 #include "uart_rx.h"
+#include "uart_link.h"
 #include "link.h"
 #include "elevator/c_elevator_loop.h"
 #include "elevator_cstyle/cstyle_loop.h"
@@ -228,6 +229,7 @@ int main(void)
 
   UART_TX_Init();                   /* DMA sending */
   UART_RX_Init();                   /* interrupt receiving */
+  UART_LINK_Init();                 /* both interrupts on: last */
   Link_Init();                      /* sends RST, starts the protocol */
 
   /* The elevator beside the link, as fast as possible: simulated time, not the

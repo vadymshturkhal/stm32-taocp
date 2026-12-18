@@ -17,7 +17,10 @@ extern "C" {
  */
 void UART_TX_OnLineDone(void);
 
-/* Call once after BSP_COM_Init() / MX_USART1_UART_Init(), before the first send. */
+/*
+ * Call once after BSP_COM_Init() / MX_USART1_UART_Init(), then UART_LINK_Init()
+ * (uart_link.h), before the first send.
+ */
 void UART_TX_Init(void);
 
 /*
@@ -51,7 +54,7 @@ uint32_t UART_TX_ErrorsIgnored(void);
 uint32_t UART_TX_Timeouts(void);
 
 /*
- * From HAL_UART_ErrorCallback when the TX DMA failed (HAL_DMA_ERROR_TE on hdmatx):
+ * From HAL_UART_ErrorCallback (uart_link.cpp) when the TX DMA failed (HAL_DMA_ERROR_TE on hdmatx):
  * drop the line, keep sending.
  */
 void UART_TX_OnError(void);

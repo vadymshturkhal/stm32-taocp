@@ -9,29 +9,16 @@
  * A line that can't be kept (too long, all lines full, or an overrun lost a byte of it)
  * is skipped up to its '\n' and counted (UART_RX_Dropped()). Empty lines are ignored.
  *
- * LINK_OVER_STLINK (main.h) picks the UART:
- *   1: LPUART1, set up by BSP_COM_Init(). The BSP enables no interrupt, so
- *      UART_RX_Init() enables it. This file supplies LPUART1_IRQHandler(), which the
- *      TX needs too (TC -> HAL_UART_TxCpltCallback -> the next line): link this file
- *      also in a program that only sends, and enable LPUART1_IRQn there.
- *   0: USART1, set up by CubeMX, which also enables its interrupt and
- *      generates USART1_IRQHandler() in stm32g4xx_it.c.
- *
- * HAL_UART_ErrorCallback() here serves both directions: a TX DMA error goes to
- * UART_TX_OnError(), the receiver's line errors to UartRx::on_error().
+ * The UART's interrupt, its handler and HAL_UART_ErrorCallback() serve both directions,
+ * so they live in uart_link.cpp: UART_LINK_Init() turns the interrupt on, and the
+ * receiver's line errors come here through UART_RX_OnError().
  */
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include "main.h"                  /* LINK_HUART, LINK_OVER_STLINK, HAL */
+#include "main.h"                  /* LINK_HUART, HAL */
 #include "uart_rx.h"
-#include "uart_tx.h"               /* UART_TX_OnError() */
 #include "circle_of_buffers.hpp"
-
-/* Lines the circle holds; main.h may set its own */
-#ifndef UART_RX_LINES
-#define UART_RX_LINES 4
-#endif
 
 /*
  * Called from the RX interrupt each time a line is complete.
@@ -48,16 +35,16 @@ struct RxLine
 };
 
 /*
- * The link's RX: the RX interrupt (on_byte, on_error) at priority 0 fills the lines,
+ * The link's RX: the RX interrupt (on_byte, on_error) at UART_LINK_PRIORITY (0) fills the lines,
  * one reader (take, done) on its level takes them out. N: the lines the circle holds.
  *
  * Levels (knuth_kernel/README.md, "Across priority levels"): each side of the circle on
  * one level.
  *   - The producer (on_byte, on_error, drop; line_ and skipping_ too) runs in the UART
  *     interrupt, and on_error also in the TX DMA interrupt: HAL_UART_ErrorCallback after
- *     a TX DMA error, if ErrorCode still holds an RX error. Both are at priority 0
- *     (UART_RX_Init, UART_TX_Init), so neither preempts the other: one level. With
- *     USART1, CubeMX must give its UART and DMA interrupts the same priority.
+ *     a TX DMA error, if ErrorCode still holds an RX error. Both are at
+ *     UART_LINK_PRIORITY (UART_LINK_Init), so neither preempts the other: one level.
+ *     With USART1, CubeMX must give its UART and DMA interrupts the same priority.
  *   - The consumer (take, done) is one reader on one level. Unlike the TX's consumer,
  *     whose device interrupt keeps its callers apart, nothing orders two readers here:
  *     a second reader level needs masking or posting.
@@ -89,12 +76,9 @@ constinit UartRx<UART_RX_LINES> rx;
 std::uint8_t rx_byte;          // the byte HAL receives into
 }  // namespace ends
 
+/* The bytes come once UART_LINK_Init() turns the interrupt on */
 void UART_RX_Init(void)
 {
-#if LINK_OVER_STLINK
-    HAL_NVIC_SetPriority(LPUART1_IRQn, 0, 0);
-    HAL_NVIC_EnableIRQ(LPUART1_IRQn);
-#endif
     HAL_UART_Receive_IT(LINK_HUART, &rx_byte, 1);
 }
 
@@ -202,30 +186,11 @@ const char* UART_RX_Take(std::size_t* len) { return rx.take(len); }
 void UART_RX_Done(void) { rx.done(); }
 std::uint32_t UART_RX_Dropped(void) { return rx.dropped(); }
 std::uint32_t UART_RX_Refused(void) { return rx.refused(); }
-
-#if LINK_OVER_STLINK
-extern "C" void LPUART1_IRQHandler(void)
-{
-    HAL_UART_IRQHandler(LINK_HUART);
-}
-#endif
+void UART_RX_OnError(std::uint32_t error) { rx.on_error(error); }
 
 extern "C" void HAL_UART_RxCpltCallback(UART_HandleTypeDef* huart)
 {
     if (huart != LINK_HUART) return;
     rx.on_byte(rx_byte);
     HAL_UART_Receive_IT(LINK_HUART, &rx_byte, 1);
-}
-
-extern "C" void HAL_UART_ErrorCallback(UART_HandleTypeDef* huart)
-{
-    if (huart != LINK_HUART) return;
-
-    /* The TX DMA failed: its error code is reset at every start, so this is the current line */
-    if (huart->hdmatx != nullptr &&(HAL_DMA_GetError(huart->hdmatx) & HAL_DMA_ERROR_TE)) UART_TX_OnError();
-
-    /* The receiver's line errors; they never stop the TX */
-    if (huart->ErrorCode & (HAL_UART_ERROR_PE | HAL_UART_ERROR_NE | HAL_UART_ERROR_FE |
-                            HAL_UART_ERROR_ORE | HAL_UART_ERROR_RTO))
-        rx.on_error(huart->ErrorCode);
 }
