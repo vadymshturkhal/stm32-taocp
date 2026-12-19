@@ -45,10 +45,11 @@ private:
     // next_message will skip bad lines in a loop
     std::optional<Message> next_message(std::uint32_t now) noexcept;
     void go(WaitNode::NextInst state, std::uint32_t now) noexcept;
-    void wait(std::uint32_t now) noexcept;
+    void wait() noexcept;
 
     // Handlers
-    void on_syn(std::uint32_t now) noexcept;
+    // false: SYNACK refused (TX full), stay in the state; the Pi sends SYN again
+    [[nodiscard]] bool on_syn() noexcept;
     void on_data(std::string_view rest) noexcept;
     void on_fin(std::uint32_t now) noexcept;  // FINACK -> last_ack
     void lose_session() noexcept;
@@ -59,13 +60,21 @@ private:
 
     WakeNode node_{&ProtocolLink::boot,0};
     std::uint32_t last_heard_ = 0;
-    std::uint32_t ack_ = 0;
+    std::uint32_t ack_ = 0;              // lines taken, good and bad; the wire ack adds UART_RX_Dropped()
     std::uint32_t bad_ = 0;
     std::uint32_t tx_refused_ = 0;
 
-    // Check uint16_t to UXTH
+    // FINACK reports the counts since SYN
+    std::uint32_t bad_at_syn_ = 0;
+    std::uint32_t dropped_at_syn_ = 0;
+    bool delivered_any_ = false;         // a DATA was delivered: a resend of seq - 1 gets its ACK again
+
+    // NOTE: Check uint16_t to UXTH
     std::uint16_t rx_expected_ = 0;
     std::uint16_t tx_seq_ = 0;
 
     static constexpr std::uint32_t TIMEOUT_US = 4'000'000;
+
+    // In SYNACK. 3: the window counts lines (UART_RX_LINES), not bytes
+    static constexpr std::uint32_t VERSION = 3;
 };

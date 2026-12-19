@@ -49,10 +49,9 @@ void ProtocolLink::boot(WaitNode&, std::uint32_t now) noexcept
  * Either
  *  - the MCU reset in the middle of a session (power, flash, the watchdog), or
  *  - the MCU dropped the session after a timeout, and the Pi hasn't noticed yet.
- * The RST tells the Pi at once to send SYN, instead of resending DATA until its own
- * timeout.
- * 4. Give the msg->rest's buffer back to RX
- * 5. Set the next state and put the node back on WAIT list
+ * The RST tells the Pi at once to send SYN, instead of resending DATA until its own timeout;
+ * 4. Give the msg->rest's buffer back to RX;
+ * 5. Set the next state and put the node back on WAIT list.
  */
 void ProtocolLink::listen(WaitNode&, std::uint32_t now) noexcept
 {
@@ -77,6 +76,7 @@ void ProtocolLink::listen(WaitNode&, std::uint32_t now) noexcept
         case Msg::BEAT: 
             self.send(Msg::RST, {}); 
             break;
+        // ACK, SYNACK, FINACK, RST
         default: 
             break;
     }
@@ -88,10 +88,70 @@ void ProtocolLink::listen(WaitNode&, std::uint32_t now) noexcept
     self.go(next, now);
 }
 
+/* 
+ * TCP's SYN-RECEIVED.
+ * 1. Look at next_message(), and if it is empty:
+ *  - If timeout expires: send reset signal and go to listen;
+ *  - Else re-hold;
+ * 2. If ACK or DATA received: connection established and DATA goes to on_data();
+ * 3. If SYN: call on_syn; If FIN, BEAT: send RST and set next state to listen;
+ * 4. Give the msg->rest's buffer back to RX;
+ * 5. Set the next state and put the node back on WAIT list.
+ */
 void ProtocolLink::syn_rcvd(WaitNode&, std::uint32_t now) noexcept
 {
+    ProtocolLink& self = proto_link;
 
+    // 1. 
+    const std::optional<Message> msg = self.next_message(now);
+    if (!msg)
+    {
+        // Timeout branch
+        if (now - self.last_heard_ >= TIMEOUT_US)
+        {
+            self.send(Msg::RST, {});
+            self.go(&listen, now);
+        }
+        else
+        {
+            self.wait();
+        }
+        return;
+    }
+
+    WaitNode::NextInst next = &syn_rcvd;
+
+    switch (msg->type)
+    {
+        // 2.
+        case Msg::ACK:
+            next = &established;
+            break;
+        case Msg::DATA:
+            next = &established;
+            self.on_data(msg->rest);
+            break;
+        // 3.
+        case Msg::SYN:
+            (void) self.on_syn();
+            break;
+        case Msg::FIN:
+        case Msg::BEAT:
+            self.send(Msg::RST, {});
+            next = &listen;
+            break;
+        // SYNACK, FINACK, RST
+        default:
+            break;
+    }
+
+    // 4.
+    UART_RX_Done();
+
+    // 5.
+    self.go(next, now);
 }
+
 void ProtocolLink::established(WaitNode&, std::uint32_t now) noexcept
 {
 
@@ -144,9 +204,9 @@ void ProtocolLink::go(WaitNode::NextInst state, std::uint32_t now) noexcept
     kernel.start(node_, now);   // immed: another line may be waiting
 }
 
-void ProtocolLink::wait(std::uint32_t now) noexcept
+void ProtocolLink::wait() noexcept
 {
-
+    kernel.hold_until(node_, last_heard_ + TIMEOUT_US);
 }
 
 /* ----Handlers----*/
