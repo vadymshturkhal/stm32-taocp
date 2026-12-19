@@ -6,6 +6,7 @@ main*
 experimental*
 !elevator/measurements/board/main.c
 !elevator/cpp_embedded_kernel/pc/main.cpp
+!pi_mcu_protocol/tests/fakes/main.h
 !elevator/cpp_embedded_kernel/board/*/main.c
 !elevator/cpp_cstyle/pc/main.cpp
 !firmware/kernel_elevator/src/main.c
