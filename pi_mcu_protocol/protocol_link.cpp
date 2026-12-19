@@ -305,7 +305,8 @@ void ProtocolLink::on_data(std::string_view rest) noexcept
 /* FINACK -> last_ack. */
 bool ProtocolLink::on_fin() noexcept
 {
-
+    const std::uint32_t fields[] = {wire_ack(), UART_RX_Dropped() - dropped_at_syn_, bad - bad_at_syn_};
+    return send(Msg::FINACK, fields);
 }
 
 void ProtocolLink::lose_session() noexcept
