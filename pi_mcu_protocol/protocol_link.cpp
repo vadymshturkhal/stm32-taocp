@@ -15,6 +15,9 @@
 
 constinit ProtocolLink proto_link;
 
+/* Weak and empty here; the app defines it (protocol_link.h). */
+extern "C" __attribute__((weak)) void PROTOCOL_LINK_OnData(std::uint16_t, const char*, std::size_t) {}
+
 void ProtocolLink::init(std::uint32_t now) noexcept
 {
     kernel.attach<UART_TX_LEVEL>(node_);
@@ -344,7 +347,27 @@ bool ProtocolLink::on_syn() noexcept
 
 void ProtocolLink::on_data(std::string_view rest) noexcept
 {
+    std::uint16_t seq = 0;
+    const char* const end = rest.data() + rest.size();
+    const auto [after, ec] = std::from_chars(rest.data(), end, seq);
+    if (ec != std::errc{} || (after != end && *after != ' ')) return;
 
+    std::string_view payload = rest.substr(static_cast<std::size_t>(after - rest.data()));
+    if (!payload.empty()) payload.remove_prefix(1);   // the space
+
+    if (seq == rx_expected_)
+    {
+        PROTOCOL_LINK_OnData(seq, payload.data(), payload.size());
+        rx_expected_ = static_cast<std::uint16_t>(rx_expected_ + 1);
+        delivered_any_ = true;
+    }
+    else if (!(delivered_any_ && seq == static_cast<std::uint16_t>(rx_expected_ - 1)))
+    {
+        return;
+    }
+    
+    const std::uint32_t fields[] = {seq, wire_ack()};
+    send(Msg::ACK, fields);
 }
 
 /* FINACK -> last_ack. */

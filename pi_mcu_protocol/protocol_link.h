@@ -2,6 +2,7 @@
 #ifndef PROTOCOL_LINK_H
 #define PROTOCOL_LINK_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -14,6 +15,15 @@ extern "C" {
  * now_us: the kernel's clock (TIM2->CNT).
  */
 void PROTOCOL_LINK_Init(uint32_t now_us);
+
+/*
+ * Called by the link for each new DATA from the Pi: once per seq, before its ACK, so a
+ * reply sent here goes first. Runs on UART_TX_LEVEL. Weak and empty in protocol_link.cpp;
+ * the app defines it.
+ * seq: the DATA's <seq>, for the reply's <pi_seq>.
+ * payload: points into the RX buffer, valid only during the call; not '\0'-terminated.
+ */
+void PROTOCOL_LINK_OnData(uint16_t seq, const char *payload, size_t len);
 
 #ifdef __cplusplus
 }
