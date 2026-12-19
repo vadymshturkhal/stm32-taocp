@@ -195,7 +195,6 @@ void ProtocolLink::established(WaitNode&, std::uint32_t now) noexcept
         // 3.
         case Msg::BEAT:
         {
-
             const std::uint32_t fields[] = {self.wire_ack()};
             self.send(Msg::BEAT, fields);
             break;
@@ -228,10 +227,56 @@ std::uint32_t ProtocolLink::wire_ack() const noexcept
     return ack_ + UART_RX_Dropped(); 
 }
 
-
+/*
+ * 1. Look at next_message(), and if it is empty:
+ *  - If timeout expires: go to listen;
+ *  - Else wait;
+ * 2. If ACK received: set next state to listen();
+ * 3. If FIN: invoke on_fin();
+ * 4. Check on_syn() and if it is true: set next state to syn_rcvd;
+ * 5. Give the msg->rest's buffer back to RX;
+ * 6. Set the next state and put the node back on WAIT list.
+ */
 void ProtocolLink::last_ack(WaitNode&, std::uint32_t now) noexcept
 {
+    ProtocolLink& self = proto_link;
 
+    // 1. 
+    const std::optional<Message> msg = self.next_message(now);
+    if (!msg)
+    {
+        // Timeout branch
+        if (now - self.last_heard_ >= TIMEOUT_US) self.go(&listen, now);
+        else self.wait();
+        return;
+    }
+
+    WaitNode::NextInst next = &last_ack;
+
+    switch (msg->type)
+    {
+        // 2.
+        case Msg::ACK:
+            next = &listen;
+            break;
+        // 3.
+        case Msg::FIN:
+            (void)self.on_fin();
+            break;
+        // 4.
+        case Msg::SYN:
+            if (self.on_syn()) next = &syn_rcvd;
+            break;
+        // Others
+        default:
+            break;
+    }
+
+    // 5.
+    UART_RX_Done();
+
+    // 6.
+    self.go(next, now);
 }
 
 /*
@@ -305,7 +350,7 @@ void ProtocolLink::on_data(std::string_view rest) noexcept
 /* FINACK -> last_ack. */
 bool ProtocolLink::on_fin() noexcept
 {
-    const std::uint32_t fields[] = {wire_ack(), UART_RX_Dropped() - dropped_at_syn_, bad - bad_at_syn_};
+    const std::uint32_t fields[] = {wire_ack(), UART_RX_Dropped() - dropped_at_syn_, bad_ - bad_at_syn_};
     return send(Msg::FINACK, fields);
 }
 
