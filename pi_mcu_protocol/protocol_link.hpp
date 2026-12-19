@@ -28,8 +28,11 @@ public:
     // attach node to UART_TX_LEVEL + kernel.start, before kernel_port_start
     void init(std::uint32_t now) noexcept;
 
-    // false: no session / too long / TX full
-    [[nodiscard]] bool send_data(std::span<const std::uint32_t> fields, std::string_view text) noexcept;
+    // DATA fields after <seq>: EVENT has 12 (kind + 11); as in the C spec
+    static constexpr std::size_t MAX_DATA_FIELDS = 15;
+
+    // false: no session / more than MAX_DATA_FIELDS / too long / TX full. UART_TX_LEVEL only.
+    [[nodiscard]] bool send_data(std::span<const std::uint32_t> fields, std::string_view text = {}) noexcept;
 
     // RX ISR on '\n': kernel_add_operation<UART_TX_LEVEL>(node, wake)
     void line_received() noexcept;

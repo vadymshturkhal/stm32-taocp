@@ -24,9 +24,23 @@ void ProtocolLink::init(std::uint32_t now) noexcept
     kernel.start(node_, now);
 }
 
+/*
+ * Calls only from UART_TX_LEVEL.
+ */
 bool ProtocolLink::send_data(std::span<const std::uint32_t> fields, std::string_view text) noexcept
 {
+    if (node_.get_next_inst() != &established) return false;   // no session
+    if (fields.size() > MAX_DATA_FIELDS) return false;
 
+    // <seq> goes first, then the caller's fields
+    std::uint32_t all[1 + MAX_DATA_FIELDS];
+    all[0] = tx_seq_;
+    std::ranges::copy(fields, all + 1);
+
+    if (!send(Msg::DATA, std::span{all, 1 + fields.size()}, text)) return false;
+
+    tx_seq_ = static_cast<std::uint16_t>(tx_seq_ + 1);
+    return true;
 }
 
 void ProtocolLink::line_received() noexcept
@@ -132,6 +146,7 @@ void ProtocolLink::syn_rcvd(WaitNode&, std::uint32_t now) noexcept
             break;
         case Msg::DATA:
             next = &established;
+            self.node_.set_next_inst(next);   // open before on_data: the app's reply needs it
             self.on_data(msg->rest);
             break;
         // 3.
