@@ -51,12 +51,13 @@ private:
     // false: SYNACK refused (TX full), stay in the state; the Pi sends SYN again
     [[nodiscard]] bool on_syn() noexcept;
     void on_data(std::string_view rest) noexcept;
-    void on_fin(std::uint32_t now) noexcept;  // FINACK -> last_ack
+    [[nodiscard]] bool on_fin() noexcept;  // FINACK -> last_ack
     void lose_session() noexcept;
 
     // Output
     // UART_TX_Begin, write, seal in place
     bool send(Msg type, std::span<const std::uint32_t> fields, std::string_view text = {}) noexcept;
+    [[nodiscard]] std::uint32_t wire_ack() const noexcept;
 
     WakeNode node_{&ProtocolLink::boot,0};
     std::uint32_t last_heard_ = 0;
