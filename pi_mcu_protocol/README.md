@@ -3,13 +3,21 @@
 [![Pi-MCU protocol](https://github.com/vadymshturkhal/stm32-taocp/actions/workflows/pi-mcu-protocol.yml/badge.svg)](https://github.com/vadymshturkhal/stm32-taocp/actions/workflows/pi-mcu-protocol.yml)
 
 The protocol between the Raspberry Pi (Python) and the STM32 Nucleo-G431RB
-(C++), written step by step. Steps 1–3 are done: the CRC, the receive and
-transmit buffers, and sealed lines.
+(C++), written step by step. On the MCU, steps 1–9 are written and tested on the
+PC ([`tests/test_protocol_link.cpp`](tests/test_protocol_link.cpp)): the CRC,
+sealed lines, a circle of line buffers in each direction, and the session
+(handshake, DATA, close, heartbeat, timeout, window). Next: the Pi side, then
+both together on the board.
 
 ```
-Pi (Python)                                   MCU (C++)
-seal(body)  ──── UART ────►  RX interrupt -> RingBuffer -> LineReader -> unseal -> body
-unseal(line) ◄─── UART ────  DMA <- RingBuffer (TX) <- seal(buf, len) <- body
+Pi (Python)                              MCU (C++)
+
+seal(body)   ── UART ──►  RX interrupt → circle of lines (UartRx) → wake the link
+                                                                          │
+                          ProtocolLink, one node on kernel level 15:      ▼
+                            unseal → the state's step → the app (PROTOCOL_LINK_OnData)
+                                                                          │ ACKs, replies
+unseal(line) ◄─ UART ──   DMA ← circle of lines (UartTx) ← seal in place ─┘
 ```
 
 ## Language and tools
@@ -25,8 +33,9 @@ Why C++23 and GCC 14:
 
 - `std::span` (C++20) and `std::string_view` pass a pointer and a length as one
   object, with no copy.
-- `std::string_view::contains` (C++23) is used in `unseal`. `seal.hpp` is in no board
-  build yet; taking it there means C++23 on the MCU too.
+- `seal.hpp` needs only C++20 (`unseal` checks the body with `find_first_of`, not
+  C++23's `contains`), so the board builds it with `-std=gnu++20`: it seals and
+  unseals every line of the link.
 - `<print>` (`std::println`) is used by the PC tests and needs GCC 14. It stays
   out of the firmware because it adds tens of KB of flash.
 
@@ -56,12 +65,13 @@ check every `[]` index. It is a debugging flag only, so don't use it on the MCU.
 | `crc16.hpp`             | CRC-16 in C++, `constexpr`, plus `crc_to_hex()`                 |
 | `line.py`               | `seal()` / `unseal()` in Python                                |
 | `seal.hpp`              | `seal()` / `unseal()` in C++                                   |
-| `ring_buffer.hpp`       | `RingBuffer<M>`: lock-free byte queue, one writer and one reader |
-| `line_reader.hpp`       | `LineReader<N>`: received bytes → complete lines               |
+| `ring_buffer.hpp`       | `RingBuffer<M>`: lock-free byte queue, one writer and one reader (the first RX/TX path; PC tests only, the board uses the circles below) |
+| `line_reader.hpp`       | `LineReader<N>`: received bytes → complete lines (PC tests only, like `RingBuffer`) |
 | `uart_tx.h` / `uart_tx.cpp` | the board's transmit: `UartTx<N>`, lines on a circle of buffers, each sent whole by DMA |
 | `uart_rx.h` / `uart_rx.cpp` | the board's receive: `UartRx<N>`, one interrupt per byte, into a circle of whole lines |
 | `uart_link.h` / `uart_link.cpp` | what both directions share: the UART's interrupt handler, `HAL_UART_ErrorCallback`, and `UART_LINK_Init` (both interrupts at one priority) |
-| `protocol_link.hpp` / `protocol_link.cpp` | the link on the kernel: one node whose step is its state (in progress) |
+| `protocol_link.hpp` / `protocol_link.cpp` | the link on the kernel: one node on level 15 whose step is its state (LISTEN, SYN_RCVD, ESTABLISHED, LAST_ACK); `send_data` for the app |
+| `protocol_link.h`       | the link for C: `PROTOCOL_LINK_Init`, and the app's hook `PROTOCOL_LINK_OnData` (weak, empty by default) |
 | [`../knuth_kernel/wait_list.hpp`](../knuth_kernel/wait_list.hpp) | the timers: the Knuth kernel's `WaitList` (not in this folder, see [Timers](#timers-the-knuth-kernels-waitlist)) |
 | `tests/`                | the tests, see [Running the tests](#running-the-tests)        |
 
@@ -359,12 +369,19 @@ only, never on the MCU:
 
 ## Next steps
 
-4. Handshake (SYN → SYNACK → ACK): the first time the MCU replies. The
-   SYN_RCVD timeout is a node in the kernel's WaitList. Build the
-   TX side as Knuth's circle of buffers (TAOCP §1.4.4): a ring of line slots,
-   `reserve()` → `seal` in place → `commit()`, one DMA transfer per line.
-5. DATA
-6. Close
-7. Heartbeat (a periodic WaitList node)
-8. Timeout (a WaitList node restarted by every received line)
-9. Flow control
+Steps 1–9 are done on the MCU side and pass
+[`tests/test_protocol_link.cpp`](tests/test_protocol_link.cpp). What's left:
+
+1. **The Pi side** (Python), the same session from the other end:
+   - `open()`: SYN, again if no SYNACK comes, check the version (3), then ACK;
+   - DATA, stop-and-wait: resend the same `<seq>` until its ACK; give up → SYN;
+   - BEAT every second while open (the heartbeat is the Pi's timer: the MCU only
+     answers), and drop the session after 4 s with nothing from the MCU;
+   - the window: keep `lines sent − ack ≤ window` (lines, from the SYNACK);
+   - close: FIN → FINACK → ACK.
+2. **The board:** the Pi script against Kernel-Elevator-Protocol over the ST-LINK
+   serial port, the trace off first; a lost ACK, a lost SYNACK and a Pi restart.
+3. **The app:** the real `PROTOCOL_LINK_OnData` (PING, STATUS, TEXT), replying
+   through `send_data`. The elevator's events need a hand-off from level 14 to
+   level 15 first: TX's producers must share one level.
+4. **The Pi itself:** USART1 wired to the Pi's GPIO instead of the ST-LINK port.
