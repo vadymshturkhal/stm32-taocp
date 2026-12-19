@@ -40,9 +40,52 @@ void ProtocolLink::boot(WaitNode&, std::uint32_t now) noexcept
     proto_link.go(&listen, now);
 }
 
+/*
+ * Listen for a new session: wait for SYN.
+ *
+ * 1. Look at next_message(), and return if it's empty;
+ * 2. If Message type is SYN: create a new session;
+ * 3. If Message type is DATA, FIN or BEAT, Pi thinks a session is open while MCU has none.
+ * Either
+ *  - the MCU reset in the middle of a session (power, flash, the watchdog), or
+ *  - the MCU dropped the session after a timeout, and the Pi hasn't noticed yet.
+ * The RST tells the Pi at once to send SYN, instead of resending DATA until its own
+ * timeout.
+ * 4. Give the msg->rest's buffer back to RX
+ * 5. Set the next state and put the node back on WAIT list
+ */
 void ProtocolLink::listen(WaitNode&, std::uint32_t now) noexcept
 {
+    ProtocolLink& self = proto_link;
 
+    // 1. 
+    const std::optional<Message> msg = self.next_message(now);
+    if (!msg) return;
+
+    WaitNode::NextInst next = &listen;
+
+    switch (msg->type)
+    {
+        // 2.
+        case Msg::SYN:
+            if (self.on_syn()) next = &syn_rcvd; 
+            break;
+        
+        // 3.
+        case Msg::DATA:
+        case Msg::FIN:
+        case Msg::BEAT: 
+            self.send(Msg::RST, {}); 
+            break;
+        default: 
+            break;
+    }
+
+    // 4. Give the msg->rest's buffer back to RX
+    UART_RX_Done();
+
+    // 5. Set the next state and put the node back on WAIT list
+    self.go(next, now);
 }
 
 void ProtocolLink::syn_rcvd(WaitNode&, std::uint32_t now) noexcept
@@ -68,6 +111,8 @@ std::optional<Message> ProtocolLink::next_message(std::uint32_t now) noexcept
     std::size_t len = 0;
     while (const char* const raw = UART_RX_Take(&len))
     {
+        ++ack_;   // good or bad, this line is taken
+
         if (const std::optional<std::string_view> body = unseal({raw, len}))
         {
             // The type: a number up to BEAT, then the end or a space
@@ -106,9 +151,17 @@ void ProtocolLink::wait(std::uint32_t now) noexcept
 
 /* ----Handlers----*/
 
-void ProtocolLink::on_syn(std::uint32_t now) noexcept
+/* A new session: SYN is taken in any state, so the Pi can always start over. */
+bool ProtocolLink::on_syn() noexcept
 {
+    dropped_at_syn_ = UART_RX_Dropped();
+    bad_at_syn_ = bad_;
+    rx_expected_ = 0;
+    tx_seq_ = 0;
+    delivered_any_ = false;
 
+    const std::uint32_t fields[] = {ack_ + dropped_at_syn_, UART_RX_LINES, VERSION};
+    return send(Msg::SYNACK, fields);
 }
 
 void ProtocolLink::on_data(std::string_view rest) noexcept
