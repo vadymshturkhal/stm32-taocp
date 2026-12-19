@@ -4,10 +4,12 @@ on:
   push:
     paths:
       - 'pi_mcu_protocol/**'
+      - 'knuth_kernel/*.hpp'                    # test_protocol_link uses the real kernel
       - '.github/workflows/pi-mcu-protocol.yml'
   pull_request:
     paths:
       - 'pi_mcu_protocol/**'
+      - 'knuth_kernel/*.hpp'                    # test_protocol_link uses the real kernel
       - '.github/workflows/pi-mcu-protocol.yml'
   workflow_dispatch:
 
@@ -46,6 +48,12 @@ jobs:
             echo "::endgroup::"
           done
 
+      - name: The link (protocol_link.cpp, the real kernel, fake UART and port)
+        working-directory: pi_mcu_protocol/tests
+        run: |
+          g++-14 $CXXFLAGS -Ifakes -I../../knuth_kernel test_protocol_link.cpp ../protocol_link.cpp -o test_protocol_link
+          timeout 300 ./test_protocol_link
+
   sanitizers:
     runs-on: ubuntu-24.04
     env:
@@ -67,6 +75,13 @@ jobs:
             timeout 300 ./${t}_asan
             echo "::endgroup::"
           done
+
+      - name: AddressSanitizer + UndefinedBehaviorSanitizer (the link)
+        working-directory: pi_mcu_protocol/tests
+        run: |
+          g++-14 $CXXFLAGS -Ifakes -I../../knuth_kernel -fsanitize=address,undefined -fno-sanitize-recover=all \
+            test_protocol_link.cpp ../protocol_link.cpp -o test_protocol_link_asan
+          timeout 300 ./test_protocol_link_asan
 
       - name: ThreadSanitizer (the tests with two threads)
         working-directory: pi_mcu_protocol/tests

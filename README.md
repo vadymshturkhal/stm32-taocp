@@ -127,10 +127,12 @@ The repository now also includes (not in TAOCP):
   by half with the trace on; the flash prefetch, measured and left off, speeds up only the code left in flash
   ([History](knuth_kernel/RESULTS.md#history)).
 
-- [Pi ↔ MCU protocol](pi_mcu_protocol) *(in progress: steps 1–3 of 9)*: a Raspberry Pi ↔ STM32 serial link built from TAOCP ideas:
-  a lock-free circular queue (§2.2.2) between the UART interrupt and the main loop, CRC-framed lines,
-  and a [circle of buffers](knuth_kernel#circleofbuffers-circle_of_buffershpp) (§1.4.4) for DMA transmit, one whole line per transfer.
-  C++23 on the MCU, Python on the Pi, tested in CI under AddressSanitizer, UBSan and ThreadSanitizer.
+- [Pi ↔ MCU protocol](pi_mcu_protocol) *(in progress: steps 1–9 written on the MCU side and tested on the PC; next the Pi side and the board)*:
+  a Raspberry Pi ↔ STM32 serial link built from TAOCP ideas: CRC-framed lines,
+  a [circle of buffers](knuth_kernel#circleofbuffers-circle_of_buffershpp) (§1.4.4) in each direction, one whole line per buffer (DMA transmit),
+  and a TCP-style session (handshake, stop-and-wait DATA, close, timeouts, a window counted in lines)
+  whose states are steps on the [Knuth kernel](knuth_kernel)'s WAIT list (§2.2.5).
+  C++20 on the MCU, Python on the Pi, tested in CI under AddressSanitizer, UBSan and ThreadSanitizer.
 
 # Firmware:
 - [Knuth elevator](firmware/kernel_elevator): the C++ elevator on the [Knuth kernel](knuth_kernel) for the NUCLEO-G431RB,

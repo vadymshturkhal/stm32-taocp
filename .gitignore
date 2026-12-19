@@ -22,6 +22,7 @@ pi_mcu_protocol/tests/*
 !pi_mcu_protocol/tests/*.cpp
 !pi_mcu_protocol/tests/*.hpp
 !pi_mcu_protocol/tests/*.py
+!pi_mcu_protocol/tests/fakes/
 pi_mcu_protocol/**/*.o
 pi_mcu_protocol/**/a.out
 
