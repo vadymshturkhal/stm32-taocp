@@ -7,25 +7,34 @@
 #include "wait_list.hpp"
 
 // Without default numbers it will init SYN,ACK...BEAT with 0,1..7
-enum class Msg : std::uint8_t 
-{ 
-    SYN = 0, 
-    ACK = 1, 
-    DATA = 2, 
-    FIN = 3, 
-    SYNACK = 4, 
-    FINACK = 5, 
-    RST = 6, 
-    BEAT = 7 
+enum class Msg : std::uint8_t
+{
+    SYN = 0,
+    ACK = 1,
+    DATA = 2,
+    FIN = 3,
+    SYNACK = 4,
+    FINACK = 5,
+    RST = 6,
+    BEAT = 7
 };
 
 // rest: the fields after the type
 struct Message { Msg type; std::string_view rest; };
 
-class ProtocolLink
+/*
+ * The link is its own kernel node (a WakeNode base, not a node_ member). The kernel
+ * hands a step the WaitNode& it runs, and that node IS this link, so step<S> gets the
+ * link back with a downcast (as PrimesNode does) and calls state S on it. The states
+ * are ordinary member functions: no global inside, and more than one link can exist.
+ * The base is private: nobody outside can hold, cancel or restart the link.
+ */
+class ProtocolLink : private WakeNode
 {
 public:
-    // attach node to UART_TX_LEVEL + kernel.start, before kernel_port_start
+    constexpr ProtocolLink() noexcept : WakeNode{&step<&ProtocolLink::boot>, 0} {}
+
+    // attach to UART_TX_LEVEL + kernel.start, before kernel_port_start
     void init(std::uint32_t now) noexcept;
 
     // DATA fields after <seq>: EVENT has 12 (kind + 11); as in the C spec
@@ -34,20 +43,35 @@ public:
     // false: no session / more than MAX_DATA_FIELDS / too long / TX full. UART_TX_LEVEL only.
     [[nodiscard]] bool send_data(std::span<const std::uint32_t> fields, std::string_view text = {}) noexcept;
 
-    // RX ISR on '\n': kernel_add_operation<UART_TX_LEVEL>(node, wake)
+    // RX ISR on '\n': kernel_add_operation<UART_TX_LEVEL>(*this, wake)
     void line_received() noexcept;
 
 private:
-    // The states are steps (NEXTINST)
-    static void boot(WaitNode&, std::uint32_t now) noexcept;
-    static void listen(WaitNode&, std::uint32_t now) noexcept;
-    static void syn_rcvd(WaitNode&, std::uint32_t now) noexcept;
-    static void established(WaitNode&, std::uint32_t now) noexcept;
-    static void last_ack(WaitNode&, std::uint32_t now) noexcept;
+    // A state: a member function the kernel runs through step<S>
+    using State = void (ProtocolLink::*)(std::uint32_t now) noexcept;
+
+    /*
+     * The NEXTINST of state S. node is this link's own WakeNode base: two downcasts
+     * (WaitNode -> WakeNode -> ProtocolLink) get the link back. One function per state,
+     * each with its own address, so get_next_inst() still tells the state.
+     */
+    template <State S>
+    static void step(WaitNode& node, std::uint32_t now) noexcept
+    {
+        ProtocolLink& link = static_cast<ProtocolLink&>(static_cast<WakeNode&>(node));
+        (link.*S)(now);
+    }
+
+    // The states
+    void boot(std::uint32_t now) noexcept;
+    void listen(std::uint32_t now) noexcept;
+    void syn_rcvd(std::uint32_t now) noexcept;
+    void established(std::uint32_t now) noexcept;
+    void last_ack(std::uint32_t now) noexcept;
 
     // next_message will skip bad lines in a loop
     std::optional<Message> next_message(std::uint32_t now) noexcept;
-    void go(WaitNode::NextInst state, std::uint32_t now) noexcept;
+    void go(NextInst state, std::uint32_t now) noexcept;
     void wait() noexcept;
 
     // Handlers
@@ -62,7 +86,6 @@ private:
     bool send(Msg type, std::span<const std::uint32_t> fields, std::string_view text = {}) noexcept;
     [[nodiscard]] std::uint32_t wire_ack() const noexcept;
 
-    WakeNode node_{&ProtocolLink::boot,0};
     std::uint32_t last_heard_ = 0;
     std::uint32_t ack_ = 0;              // lines taken, good and bad; the wire ack adds UART_RX_Dropped()
     std::uint32_t bad_ = 0;

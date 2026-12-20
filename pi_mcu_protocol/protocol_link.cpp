@@ -1,4 +1,9 @@
-#include "protocol_link.h" 
+/*
+ * protocol_link.cpp - the link on the kernel. The link is its own WakeNode on
+ * UART_TX_LEVEL; its states are member functions, each run as a kernel step through
+ * step<S> (protocol_link.hpp), so NEXTINST is the state.
+ */
+#include "protocol_link.h"
 #include "protocol_link.hpp"
 #include <algorithm>
 #include <charconv>
@@ -20,8 +25,8 @@ extern "C" __attribute__((weak)) void PROTOCOL_LINK_OnData(std::uint16_t, const 
 
 void ProtocolLink::init(std::uint32_t now) noexcept
 {
-    kernel.attach<UART_TX_LEVEL>(node_);
-    kernel.start(node_, now);
+    kernel.attach<UART_TX_LEVEL>(*this);
+    kernel.start(*this, now);
 }
 
 /*
@@ -29,7 +34,7 @@ void ProtocolLink::init(std::uint32_t now) noexcept
  */
 bool ProtocolLink::send_data(std::span<const std::uint32_t> fields, std::string_view text) noexcept
 {
-    if (node_.get_next_inst() != &established) return false;   // no session
+    if (get_next_inst() != &step<&ProtocolLink::established>) return false;   // no session
     if (fields.size() > MAX_DATA_FIELDS) return false;
 
     // <seq> goes first, then the caller's fields
@@ -45,16 +50,16 @@ bool ProtocolLink::send_data(std::span<const std::uint32_t> fields, std::string_
 
 void ProtocolLink::line_received() noexcept
 {
-    kernel_add_operation<UART_TX_LEVEL>(node_, Operation::wake());
+    kernel_add_operation<UART_TX_LEVEL>(*this, Operation::wake());
 }
 
 /* ----The states are steps (NEXTINST)---- */
 
 /* Send RST->listen. */
-void ProtocolLink::boot(WaitNode&, std::uint32_t now) noexcept
+void ProtocolLink::boot(std::uint32_t now) noexcept
 {
-    proto_link.send(Msg::RST, {});   // refused: counted in tx_refused_
-    proto_link.go(&listen, now);
+    send(Msg::RST, {});   // refused: counted in tx_refused_
+    go(&step<&ProtocolLink::listen>, now);
 }
 
 /*
@@ -70,28 +75,26 @@ void ProtocolLink::boot(WaitNode&, std::uint32_t now) noexcept
  * 4. Give the msg->rest's buffer back to RX;
  * 5. Set the next state and put the node back on WAIT list.
  */
-void ProtocolLink::listen(WaitNode&, std::uint32_t now) noexcept
+void ProtocolLink::listen(std::uint32_t now) noexcept
 {
-    ProtocolLink& self = proto_link;
-
     // 1. 
-    const std::optional<Message> msg = self.next_message(now);
+    const std::optional<Message> msg = next_message(now);
     if (!msg) return;
 
-    WaitNode::NextInst next = &listen;
+    NextInst next = &step<&ProtocolLink::listen>;
 
     switch (msg->type)
     {
         // 2.
         case Msg::SYN:
-            if (self.on_syn()) next = &syn_rcvd; 
+            if (on_syn()) next = &step<&ProtocolLink::syn_rcvd>; 
             break;
         
         // 3.
         case Msg::DATA:
         case Msg::FIN:
         case Msg::BEAT: 
-            self.send(Msg::RST, {}); 
+            send(Msg::RST, {}); 
             break;
         // ACK, SYNACK, FINACK, RST
         default: 
@@ -102,7 +105,7 @@ void ProtocolLink::listen(WaitNode&, std::uint32_t now) noexcept
     UART_RX_Done();
 
     // 5. Set the next state and put the node back on WAIT list
-    self.go(next, now);
+    go(next, now);
 }
 
 /* 
@@ -115,48 +118,46 @@ void ProtocolLink::listen(WaitNode&, std::uint32_t now) noexcept
  * 4. Give the msg->rest's buffer back to RX;
  * 5. Set the next state and put the node back on WAIT list.
  */
-void ProtocolLink::syn_rcvd(WaitNode&, std::uint32_t now) noexcept
+void ProtocolLink::syn_rcvd(std::uint32_t now) noexcept
 {
-    ProtocolLink& self = proto_link;
-
     // 1. 
-    const std::optional<Message> msg = self.next_message(now);
+    const std::optional<Message> msg = next_message(now);
     if (!msg)
     {
         // Timeout branch
-        if (now - self.last_heard_ >= TIMEOUT_US)
+        if (now - last_heard_ >= TIMEOUT_US)
         {
-            self.send(Msg::RST, {});
-            self.go(&listen, now);
+            send(Msg::RST, {});
+            go(&step<&ProtocolLink::listen>, now);
         }
         else
         {
-            self.wait();
+            wait();
         }
         return;
     }
 
-    WaitNode::NextInst next = &syn_rcvd;
+    NextInst next = &step<&ProtocolLink::syn_rcvd>;
 
     switch (msg->type)
     {
         // 2.
         case Msg::ACK:
-            next = &established;
+            next = &step<&ProtocolLink::established>;
             break;
         case Msg::DATA:
-            next = &established;
-            self.node_.set_next_inst(next);   // open before on_data: the app's reply needs it
-            self.on_data(msg->rest);
+            next = &step<&ProtocolLink::established>;
+            set_next_inst(next);   // open before on_data: the app's reply needs it
+            on_data(msg->rest);
             break;
         // 3.
         case Msg::SYN:
-            (void) self.on_syn();
+            (void) on_syn();
             break;
         case Msg::FIN:
         case Msg::BEAT:
-            self.send(Msg::RST, {});
-            next = &listen;
+            send(Msg::RST, {});
+            next = &step<&ProtocolLink::listen>;
             break;
         // SYNACK, FINACK, RST
         default:
@@ -167,7 +168,7 @@ void ProtocolLink::syn_rcvd(WaitNode&, std::uint32_t now) noexcept
     UART_RX_Done();
 
     // 5.
-    self.go(next, now);
+    go(next, now);
 }
 
 /*
@@ -181,49 +182,47 @@ void ProtocolLink::syn_rcvd(WaitNode&, std::uint32_t now) noexcept
  * 6. Give the msg->rest's buffer back to RX;
  * 7. Set the next state and put the node back on WAIT list.
  */
-void ProtocolLink::established(WaitNode&, std::uint32_t now) noexcept
+void ProtocolLink::established(std::uint32_t now) noexcept
 {
-    ProtocolLink& self = proto_link;
-
     // 1. 
-    const std::optional<Message> msg = self.next_message(now);
+    const std::optional<Message> msg = next_message(now);
     if (!msg)
     {
         // Timeout branch
-        if (now - self.last_heard_ >= TIMEOUT_US)
+        if (now - last_heard_ >= TIMEOUT_US)
         {
-            self.lose_session();
-            self.go(&listen, now);
+            lose_session();
+            go(&step<&ProtocolLink::listen>, now);
         }
         else
         {
-            self.wait();
+            wait();
         }
         return;
     }
 
-    WaitNode::NextInst next = &established;
+    NextInst next = &step<&ProtocolLink::established>;
 
     switch (msg->type)
     {
         // 2.
         case Msg::DATA:
-            self.on_data(msg->rest);
+            on_data(msg->rest);
             break;
         // 3.
         case Msg::BEAT:
         {
-            const std::uint32_t fields[] = {self.wire_ack()};
-            self.send(Msg::BEAT, fields);
+            const std::uint32_t fields[] = {wire_ack()};
+            send(Msg::BEAT, fields);
             break;
         }
         // 4.
         case Msg::FIN:
-            if (self.on_fin()) next = &last_ack;
+            if (on_fin()) next = &step<&ProtocolLink::last_ack>;
             break;
         // 5.
         case Msg::SYN:
-            if (self.on_syn()) next = &syn_rcvd;
+            if (on_syn()) next = &step<&ProtocolLink::syn_rcvd>;
             break;
         // Others
         default:
@@ -234,7 +233,7 @@ void ProtocolLink::established(WaitNode&, std::uint32_t now) noexcept
     UART_RX_Done();
 
     // 7.
-    self.go(next, now);
+    go(next, now);
 }
 
 /* 
@@ -255,35 +254,33 @@ std::uint32_t ProtocolLink::wire_ack() const noexcept
  * 5. Give the msg->rest's buffer back to RX;
  * 6. Set the next state and put the node back on WAIT list.
  */
-void ProtocolLink::last_ack(WaitNode&, std::uint32_t now) noexcept
+void ProtocolLink::last_ack(std::uint32_t now) noexcept
 {
-    ProtocolLink& self = proto_link;
-
     // 1. 
-    const std::optional<Message> msg = self.next_message(now);
+    const std::optional<Message> msg = next_message(now);
     if (!msg)
     {
         // Timeout branch
-        if (now - self.last_heard_ >= TIMEOUT_US) self.go(&listen, now);
-        else self.wait();
+        if (now - last_heard_ >= TIMEOUT_US) go(&step<&ProtocolLink::listen>, now);
+        else wait();
         return;
     }
 
-    WaitNode::NextInst next = &last_ack;
+    NextInst next = &step<&ProtocolLink::last_ack>;
 
     switch (msg->type)
     {
         // 2.
         case Msg::ACK:
-            next = &listen;
+            next = &step<&ProtocolLink::listen>;
             break;
         // 3.
         case Msg::FIN:
-            (void)self.on_fin();
+            (void)on_fin();
             break;
         // 4.
         case Msg::SYN:
-            if (self.on_syn()) next = &syn_rcvd;
+            if (on_syn()) next = &step<&ProtocolLink::syn_rcvd>;
             break;
         // Others
         default:
@@ -294,7 +291,7 @@ void ProtocolLink::last_ack(WaitNode&, std::uint32_t now) noexcept
     UART_RX_Done();
 
     // 6.
-    self.go(next, now);
+    go(next, now);
 }
 
 /*
@@ -334,15 +331,15 @@ std::optional<Message> ProtocolLink::next_message(std::uint32_t now) noexcept
     return std::nullopt;
 }
 
-void ProtocolLink::go(WaitNode::NextInst state, std::uint32_t now) noexcept
+void ProtocolLink::go(NextInst state, std::uint32_t now) noexcept
 {
-    node_.set_next_inst(state);
-    kernel.start(node_, now);   // immed: another line may be waiting
+    set_next_inst(state);
+    kernel.start(*this, now);   // immed: another line may be waiting
 }
 
 void ProtocolLink::wait() noexcept
 {
-    kernel.hold_until(node_, last_heard_ + TIMEOUT_US);
+    kernel.hold_until(*this, last_heard_ + TIMEOUT_US);
 }
 
 /* ----Handlers----*/
