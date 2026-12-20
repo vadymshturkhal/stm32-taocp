@@ -282,8 +282,8 @@ caller, by where it runs:
 |---|---|---|---|---|---|
 | `main` (thread mode, before and after the kernel starts) | — | — | — | — | `UART_TX_Init`, `UART_RX_Init`, then `UART_LINK_Init` (the interrupts on, last); reads the counters (`UART_TX_Timeouts`, `UART_TX_Dropped`: atomics) |
 | Level 14 (the elevator) | — | — | — | — | — |
-| Level 15 (PendSV) | the trace drain (TRACE builds); `ProtocolLink::send` | `start()` from `Commit`; the TX timeout, with interrupts masked | — | `ProtocolLink` (planned) | `UART_TX_OnLineDone`, from the timeout |
-| `UART_LINK_PRIORITY` (0): the UART interrupt | — | transmit complete → `on_complete` → `start()` | every byte; the receiver's errors | — | `UART_TX_OnLineDone` wakes the drain; `UART_RX_OnLine` wakes the link (planned) |
+| Level 15 (PendSV) | the trace drain (TRACE builds); `ProtocolLink::send` | `start()` from `Commit`; the TX timeout, with interrupts masked | — | `ProtocolLink` (`next_message`; `UART_RX_Done` after each message) | `UART_TX_OnLineDone`, from the timeout |
+| `UART_LINK_PRIORITY` (0): the UART interrupt | — | transmit complete → `on_complete` → `start()` | every byte; the receiver's errors | — | `UART_TX_OnLineDone` wakes the drain; `UART_RX_OnLine` wakes the link |
 | `UART_LINK_PRIORITY` (0): the TX DMA interrupt | — | a DMA error → `on_error` | `on_error`, if `ErrorCode` still holds a receiver error | — | `UART_TX_OnLineDone` |
 
 Level 14 never touches either circle. The elevator writes only the trace's own circle,
@@ -301,8 +301,8 @@ Each side, one level:
 
 Everything that crosses levels goes through the kernel's wake, never through a circle:
 - **A TX line is done → the drain:** `UART_TX_OnLineDone` → `kernel_wake<15>(drain_node)`.
-- **An RX line is complete → the link:** `UART_RX_OnLine` → a wake posted to the link's
-  node (planned).
+- **An RX line is complete → the link:** `UART_RX_OnLine` → a wake posted to the link,
+  which is its own node (`kernel_add_operation<UART_TX_LEVEL>(*this, Operation::wake())`).
 
 ## Timers: the Knuth kernel's WaitList
 
