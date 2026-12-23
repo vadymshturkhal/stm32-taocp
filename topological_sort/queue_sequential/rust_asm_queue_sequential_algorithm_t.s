@@ -2,7 +2,7 @@
     .thumb
     .cpu cortex-m4
     .global rust_asm_queue_sequential_algorithm_t
-    .type rust_asm_algorithm_t, %function
+    .type rust_asm_queue_sequential_algorithm_t, %function
 
 
 __rustc_rust_begin_unwind:

@@ -9,7 +9,7 @@ extern void* asm_balloc(uint32_t size);
 extern void asm_balloc_free(void* memory_pointer);
 extern uint8_t asm_algorithm_t(uint8_t n, Pair* input_pairs, uint8_t input_pairs_len, uint32_t* output);
 
-void comparing_linked_queue_topological_sort() {
+uint32_t comparing_linked_queue_topological_sort() {
     volatile uint32_t start, end, overhead;
 
 	start = DWT->CYCCNT;
@@ -24,13 +24,13 @@ void comparing_linked_queue_topological_sort() {
 	// cold cycles = 10363 | warm cycles = 10262 | size = 384 bytes
 	start = DWT->CYCCNT;
 	uint8_t topological_status = c_algorithm_t_queue_linked(n, input_pairs, input_pairs_len, output);
-	if (topological_status == 0) return 0;
+	if (topological_status == 0) return 1;
 	end = DWT->CYCCNT;
 	volatile uint32_t c_topological_sort_cycles_cold = (end - start) - overhead;
 
 	start = DWT->CYCCNT;
 	topological_status = c_algorithm_t_queue_linked(n, input_pairs, input_pairs_len, output);
-	if (topological_status == 0) return 0;
+	if (topological_status == 0) return 2;
 	end = DWT->CYCCNT;
 	volatile uint32_t c_topological_sort_cycles_warm = (end - start) - overhead;
 
@@ -38,17 +38,18 @@ void comparing_linked_queue_topological_sort() {
 	// cold cycles = 7351-7373 | warm cycles = 7307-7310 | size = 308 bytes
 	start = DWT->CYCCNT;
 	uint8_t asm_topological_status = asm_algorithm_t(n, input_pairs, input_pairs_len, asm_output);
-	if (asm_topological_status == 0) return 0;
+	if (asm_topological_status == 0) return 3;
 	end = DWT->CYCCNT;
 	volatile uint32_t asm_topological_sort_cycles_cold = (end - start) - overhead;
 
 	start = DWT->CYCCNT;
 	asm_topological_status = asm_algorithm_t(n, input_pairs, input_pairs_len, asm_output);
-	if (asm_topological_status == 0) return 0;
+	if (asm_topological_status == 0) return 4;
 	end = DWT->CYCCNT;
 	volatile uint32_t asm_topological_sort_cycles_warm = (end - start) - overhead;
 
 	// Free heap memory
 	asm_balloc_free(asm_output);
 	asm_balloc_free(output);
+	return 0;
 }

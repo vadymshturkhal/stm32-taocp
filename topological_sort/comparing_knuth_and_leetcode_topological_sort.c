@@ -11,7 +11,7 @@ uint8_t leetcode_regular_topological_sort(uint8_t n, Pair* input_pairs, uint8_t 
 uint8_t leetcode_hero_topological_sort(uint8_t n, Pair* input_pairs, uint8_t input_pairs_len, uint32_t* output);
 
 
-void comparing_knuth_and_leetcode_topological_sort(void) {
+uint32_t comparing_knuth_and_leetcode_topological_sort(void) {
     volatile uint32_t start, end, overhead;
 
 	start = DWT->CYCCNT;
@@ -29,13 +29,13 @@ void comparing_knuth_and_leetcode_topological_sort(void) {
 	// cycles_cold = 10363-10356, cycles_warm = 10259-10262, size = 384 bytes
 	start = DWT->CYCCNT;
 	uint8_t topological_status = c_algorithm_t_queue_linked(n, input_pairs, input_pairs_len, output);
-	if (topological_status == 0) return 0;
+	if (topological_status == 0) return 1;
 	end = DWT->CYCCNT;
 	volatile uint32_t algorithm_t_cycles_cold = (end - start) - overhead;
 
 	start = DWT->CYCCNT;
 	topological_status = c_algorithm_t_queue_linked(n, input_pairs, input_pairs_len, output);
-	if (topological_status == 0) return 0;
+	if (topological_status == 0) return 2;
 	end = DWT->CYCCNT;
 	volatile uint32_t algorithm_t_cycles_warm = (end - start) - overhead;
 
@@ -43,13 +43,13 @@ void comparing_knuth_and_leetcode_topological_sort(void) {
 	// cycles_cold = 47308, cycles_warm = 35891, size = 772 bytes
 	start = DWT->CYCCNT;
 	topological_status = leetcode_regular_topological_sort(n, input_pairs, input_pairs_len, output);
-	if (topological_status == 0) return 0;
+	if (topological_status == 0) return 3;
 	end = DWT->CYCCNT;
 	volatile uint32_t leetcode_regular_cycles_cold = (end - start) - overhead;
 
 	start = DWT->CYCCNT;
 	topological_status = leetcode_regular_topological_sort(n, input_pairs, input_pairs_len, output);
-	if (topological_status == 0) return 0;
+	if (topological_status == 0) return 4;
 	end = DWT->CYCCNT;
 	volatile uint32_t leetcode_regular_cycles_warm = (end - start) - overhead;
 
@@ -57,13 +57,13 @@ void comparing_knuth_and_leetcode_topological_sort(void) {
 	// cycles_cold = 22431, cycles_warm = 22385, size = 924 bytes
 	start = DWT->CYCCNT;
 	topological_status = leetcode_hero_topological_sort(n, input_pairs, input_pairs_len, output);
-	if (topological_status == 0) return 0;
+	if (topological_status == 0) return 5;
 	end = DWT->CYCCNT;
 	volatile uint32_t leetcode_hero_cycles_cold = (end - start) - overhead;
 
 	start = DWT->CYCCNT;
 	topological_status = leetcode_hero_topological_sort(n, input_pairs, input_pairs_len, output);
-	if (topological_status == 0) return 0;
+	if (topological_status == 0) return 6;
 	end = DWT->CYCCNT;
 	volatile uint32_t leetcode_hero_cycles_warm = (end - start) - overhead;
 
@@ -71,4 +71,5 @@ void comparing_knuth_and_leetcode_topological_sort(void) {
 
 	// Free heap memory
 	asm_balloc_free(output);
+	return 0;
 }

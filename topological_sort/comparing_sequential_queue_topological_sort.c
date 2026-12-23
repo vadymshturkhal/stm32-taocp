@@ -11,7 +11,7 @@ extern uint8_t asm_algorithm_t_sequential(uint32_t n, Pair* input_pairs, uint32_
 extern uint8_t rust_asm_queue_sequential_algorithm_t(uint32_t n, Pair* input_pairs, uint32_t input_pairs_len, uint32_t* output);
 extern uint8_t clang_algorithm_t_sequential(uint32_t n, Pair* input_pairs, uint32_t input_pairs_len, uint32_t* output);
 
-void comparing_sequential_queue_topological_sort(void) {
+uint32_t comparing_sequential_queue_topological_sort(void) {
     volatile uint32_t start, end, overhead;
 
 	start = DWT->CYCCNT;
@@ -82,4 +82,6 @@ void comparing_sequential_queue_topological_sort(void) {
 	// Free heap memory
 	asm_balloc_free(asm_output);
 	asm_balloc_free(output);
+
+	return 1;
 }
